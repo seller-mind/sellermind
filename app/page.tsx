@@ -95,9 +95,74 @@ const STEPS = [
   },
 ];
 
+// Home-page structured data (2026-11-28).
+//
+// Every other indexable route on this site already emits JSON-LD -- /tools,
+// /blog, /blog/[slug] and /free-etsy-seo-checker all do. The home page, which
+// is where most organic entrances land, was the one page without any. That is
+// why https://thesellermind.com returned zero ld+json blocks while its
+// subpages returned seven FAQPage and six WebApplication blocks between them.
+//
+// SoftwareApplication rather than Product: this sells a subscription to a web
+// tool, not a physical good, and Product markup without a real price/availability
+// pair is the shape Google's merchant policies call a mismatch.
+//
+// No aggregateRating and no review block. There is no published rating or review
+// count anywhere on this site, and inventing one is exactly the FTC 5 / EU UCPD
+// problem the SM-01 note further down this file already guards against. An
+// unverifiable rating in structured data is worse than no rating at all, because
+// Google can surface it as a rich result and the claim then travels without the
+// page.
+//
+// The three offers mirror app/pricing/PricingClient.tsx line for line. If that
+// file's amounts change, change them here too.
+const homeStructuredData = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "SellerMind",
+  description:
+    "AI-powered Etsy SEO, listing optimization, holiday marketing, and customer reply tools. Ten free tools with no signup, plus a Pro plan for unlimited use.",
+  url: "https://thesellermind.com",
+  applicationCategory: "BusinessApplication",
+  operatingSystem: "Web Browser",
+  offers: [
+    {
+      "@type": "Offer",
+      name: "Free",
+      price: "0",
+      priceCurrency: "USD",
+      description: "Ten AI tools, no account required",
+    },
+    {
+      "@type": "Offer",
+      name: "Pro Monthly",
+      price: "19.99",
+      priceCurrency: "USD",
+      description: "Unlimited use, billed monthly",
+    },
+    {
+      "@type": "Offer",
+      name: "Pro Annual",
+      price: "199.00",
+      priceCurrency: "USD",
+      description: "Unlimited use, billed yearly",
+    },
+  ],
+  publisher: {
+    "@type": "Organization",
+    name: "SellerMind",
+    url: "https://thesellermind.com",
+  },
+};
+
 export default function HomePage() {
   return (
     <div className="space-y-16">
+      {/* JSON-LD Structured Data */}
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(homeStructuredData) }}
+      />
       {/* Hero Section */}
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-primary via-primary to-primary-hover px-6 py-16 text-white sm:px-12 sm:py-24">
         {/* Decorative circles */}
