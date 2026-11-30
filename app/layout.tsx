@@ -80,12 +80,6 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" data-alert-site="sellermind">
-      <head>
-        <link rel="manifest" href="/manifest.json" />
-        <meta name="apple-mobile-web-app-capable" content="yes" />
-        <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-        <meta name="apple-mobile-web-app-title" content="SellerMind" />
-      </head>
       <body className="min-h-screen bg-background-primary antialiased">
         <Header />
         <UsageBanner />
@@ -207,7 +201,7 @@ export default function RootLayout({
             __html: `
               if ('serviceWorker' in navigator) {
                 window.addEventListener('load', function() {
-                  navigator.serviceWorker.register('/sw.js');
+                  navigator.serviceWorker.register('/sw.js').catch(function() {});
                 });
               }
             `,
