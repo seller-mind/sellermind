@@ -50,7 +50,7 @@ const config: Config = {
         glow: "0 0 20px rgba(224, 122, 95, 0.2)",
       },
       fontFamily: {
-        sans: ["Inter", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
+        sans: ["var(--font-inter)", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
       },
     },
   },

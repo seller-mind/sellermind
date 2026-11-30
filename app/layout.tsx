@@ -1,10 +1,21 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
+import { Inter } from "next/font/google";
 import "./globals.css";
 import { Header, MobileNav } from "@/components/shared/Header";
 import { CookieConsentBanner } from "@/components/shared/CookieConsentBanner";
 import { SiteAlerts } from "@/components/shared/SiteAlerts";
 import { UsageBanner } from "@/components/shared/UsageBanner";
+
+// Self-hosted Inter via next/font. The font CSS and woff2 files are downloaded at
+// build time and served from our own domain, so no browser or crawler ever blocks
+// on fonts.googleapis.com. `variable` exposes --font-inter for globals.css and
+// tailwind.config.js. Inter is a variable font, so no `weight` list is needed.
+const inter = Inter({
+  subsets: ["latin"],
+  display: "swap",
+  variable: "--font-inter",
+});
 
 // F-UX-06 fix: removed `maximumScale: 1` (WCAG 2.1 SC 1.4.4 Resize Text).
 // Users must be able to pinch-zoom on mobile; blocking it fails Level AA a11y
@@ -79,7 +90,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" data-alert-site="sellermind">
+    <html lang="en" data-alert-site="sellermind" className={inter.variable}>
       <body className="min-h-screen bg-background-primary antialiased">
         <Header />
         <UsageBanner />
