@@ -26,7 +26,34 @@ export const metadata: Metadata = {
 };
 
 export default function EtsyFeeGuidePage() {
+  // 2026-12-01: download page had no structured data. Title, description,
+  // page count and price are all stated on the page itself.
+  const bookJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Book",
+    name: "The Ultimate Etsy Fee Calculator Guide 2026",
+    description:
+      "Stop losing money on Etsy fees. Download the free 19-page guide and price your products for profit.",
+    author: { "@type": "Organization", name: "SellerMind", url: "https://thesellermind.com" },
+    publisher: { "@type": "Organization", name: "SellerMind", url: "https://thesellermind.com" },
+    bookFormat: "https://schema.org/Ebook",
+    numberOfPages: 19,
+    inLanguage: "en",
+    url: "https://thesellermind.com/resources/etsy-fee-guide",
+    offers: {
+      "@type": "Offer",
+      price: "0",
+      priceCurrency: "USD",
+      availability: "https://schema.org/InStock",
+    },
+  };
+
   return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(bookJsonLd) }}
+      />
     <div className="min-h-screen bg-[#f0fdf4]">
       <div className="max-w-4xl mx-auto px-5 py-10">
         {/* Header */}
@@ -126,5 +153,6 @@ export default function EtsyFeeGuidePage() {
         </div>
       </div>
     </div>
+    </>
   );
 }

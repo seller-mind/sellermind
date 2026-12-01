@@ -63,7 +63,29 @@ export default function EtsySeoIndex() {
   }
   const order = ["Handmade Jewelry & Accessories", "Home Decor", "Printables"];
 
+  // 2026-12-01: index page had no structured data. ItemList mirrors exactly
+  // what the page renders — same 30 slugs, same label format, same URLs.
+  const itemListJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    name: "Etsy SEO Guides (2026)",
+    description:
+      "Category-by-category Etsy SEO playbooks: keyword picks, 2026 title formula, 13-tag templates, and listing description structure for 30 popular niches on Etsy.",
+    numberOfItems: etsySeoSlugs.length,
+    itemListElement: etsySeoSlugs.map((slug, i) => ({
+      "@type": "ListItem",
+      position: i + 1,
+      name: `Etsy SEO Guide for ${slugToLabel(slug)} Sellers`,
+      url: `https://thesellermind.com/etsy-seo/${slug}`,
+    })),
+  };
+
   return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListJsonLd) }}
+      />
     <div className="max-w-4xl mx-auto px-4 py-12">
       <nav className="text-sm text-gray-500 mb-4" aria-label="Breadcrumb">
         <Link href="/" className="hover:text-orange-600">Home</Link>
@@ -156,5 +178,6 @@ export default function EtsySeoIndex() {
         by, or connected to Etsy, Inc. Etsy is a trademark of Etsy, Inc.
       </p>
     </div>
+    </>
   );
 }

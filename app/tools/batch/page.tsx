@@ -26,5 +26,36 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <BatchClient />;
+  // 2026-12-01: the page had no structured data at all. Everything below is
+  // lifted verbatim from TITLE/DESC/URL above — nothing invented.
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    name: TITLE.split(" · ")[0],
+    description: DESC,
+    url: URL,
+    applicationCategory: "BusinessApplication",
+    operatingSystem: "Web",
+    offers: {
+      "@type": "Offer",
+      price: "0",
+      priceCurrency: "USD",
+      description: "3 free AI uses per month; unlimited with Pro",
+    },
+    publisher: {
+      "@type": "Organization",
+      name: "SellerMind",
+      url: "https://thesellermind.com",
+    },
+  };
+
+  return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
+      <BatchClient />
+    </>
+  );
 }
