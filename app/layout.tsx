@@ -39,6 +39,20 @@ export const metadata: Metadata = {
     "Etsy marketing",
     "customer service",
   ],
+  metadataBase: new URL("https://thesellermind.com"),
+  // 2026-12-01: no page ever shipped a default share card. Pages that define
+  // their own `openGraph` object replace this one wholesale (Next merges
+  // metadata shallowly), so those pages carry their own `images` entry.
+  openGraph: {
+    type: "website",
+    siteName: "SellerMind",
+    locale: "en_US",
+    images: [{ url: "https://thesellermind.com/og-image.jpg", width: 1200, height: 630, alt: "SellerMind — AI Tools for Etsy Sellers" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    images: ["https://thesellermind.com/og-image.jpg"],
+  },
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,

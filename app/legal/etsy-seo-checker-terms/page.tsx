@@ -7,6 +7,15 @@ export const metadata: Metadata = {
     "Terms of use for the SellerMind Free Etsy SEO Checker bookmarklet. Plain English, no dark patterns.",
   alternates: { canonical: "https://thesellermind.com/legal/etsy-seo-checker-terms" },
   robots: { index: true, follow: true },
+  openGraph: {
+    type: "website",
+    siteName: "SellerMind",
+    images: [{ url: "https://thesellermind.com/og-image.jpg", width: 1200, height: 630, alt: "SellerMind — AI Tools for Etsy Sellers" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    images: ["https://thesellermind.com/og-image.jpg"],
+  },
 };
 
 const LAST_UPDATED = "June 30, 2026";

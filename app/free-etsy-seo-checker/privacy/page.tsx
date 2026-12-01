@@ -7,6 +7,15 @@ export const metadata: Metadata = {
     "What we read, what we keep, what we don't keep — full GDPR Art.13 / Art.14 disclosure for the Free Etsy SEO Checker.",
   alternates: { canonical: "https://thesellermind.com/free-etsy-seo-checker/privacy" },
   robots: { index: true, follow: true },
+  openGraph: {
+    type: "website",
+    siteName: "SellerMind",
+    images: [{ url: "https://thesellermind.com/og-image.jpg", width: 1200, height: 630, alt: "SellerMind — AI Tools for Etsy Sellers" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    images: ["https://thesellermind.com/og-image.jpg"],
+  },
 };
 
 export default function PrivacyPage() {

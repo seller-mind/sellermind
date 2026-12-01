@@ -7,6 +7,15 @@ export const metadata: Metadata = {
     "Exactly how we score your Etsy listing — the 4-dimension rubric, scoring weights, and the honest limitations of an LLM-powered audit.",
   alternates: { canonical: "https://thesellermind.com/free-etsy-seo-checker/methodology" },
   robots: { index: true, follow: true },
+  openGraph: {
+    type: "website",
+    siteName: "SellerMind",
+    images: [{ url: "https://thesellermind.com/og-image.jpg", width: 1200, height: 630, alt: "SellerMind — AI Tools for Etsy Sellers" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    images: ["https://thesellermind.com/og-image.jpg"],
+  },
 };
 
 export default function MethodologyPage() {

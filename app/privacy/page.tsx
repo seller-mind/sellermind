@@ -13,6 +13,14 @@ export const metadata: Metadata = {
     description: "Privacy policy for SellerMind - Learn how we collect, use, and protect your data.",
     url: "https://thesellermind.com/privacy",
     type: "website",
+    images: [
+      {
+        url: "https://thesellermind.com/og-image.jpg",
+        width: 1200,
+        height: 630,
+        alt: "SellerMind — AI Tools for Etsy Sellers",
+      },
+    ],
   },
 };
 

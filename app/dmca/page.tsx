@@ -13,6 +13,14 @@ export const metadata: Metadata = {
     description: "SellerMind DMCA Copyright Policy - Learn how we handle copyright infringement notices and takedown requests.",
     url: "https://thesellermind.com/dmca",
     type: "website",
+    images: [
+      {
+        url: "https://thesellermind.com/og-image.jpg",
+        width: 1200,
+        height: 630,
+        alt: "SellerMind — AI Tools for Etsy Sellers",
+      },
+    ],
   },
 };
 

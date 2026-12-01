@@ -16,9 +16,18 @@ export const metadata: Metadata = {
     url: "https://thesellermind.com/blog",
     type: "website",
     siteName: "SellerMind",
+    images: [
+      {
+        url: "https://thesellermind.com/og-image.jpg",
+        width: 1200,
+        height: 630,
+        alt: "SellerMind — AI Tools for Etsy Sellers",
+      },
+    ],
   },
   twitter: {
     card: "summary_large_image",
+    images: ["https://thesellermind.com/og-image.jpg"],
     title: "SellerMind Blog | Etsy SEO, AI Tools & Seller Playbooks",
     description:
       "Practical, AI-first playbooks for Etsy sellers — SEO comparisons, listing optimization tactics, and honest tool reviews.",

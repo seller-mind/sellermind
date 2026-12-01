@@ -14,6 +14,14 @@ export const metadata: Metadata = {
       "Manage your cookie preferences on SellerMind. GDPR / CCPA / VCDPA-compliant. Reset consent anytime.",
     url: "https://thesellermind.com/cookies",
     type: "website",
+    images: [
+      {
+        url: "https://thesellermind.com/og-image.jpg",
+        width: 1200,
+        height: 630,
+        alt: "SellerMind — AI Tools for Etsy Sellers",
+      },
+    ],
     siteName: "SellerMind",
   },
 };

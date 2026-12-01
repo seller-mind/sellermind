@@ -13,6 +13,14 @@ export const metadata: Metadata = {
     description: "Terms of service for SellerMind - Read our terms governing the use of our AI-powered tools.",
     url: "https://thesellermind.com/terms",
     type: "website",
+    images: [
+      {
+        url: "https://thesellermind.com/og-image.jpg",
+        width: 1200,
+        height: 630,
+        alt: "SellerMind — AI Tools for Etsy Sellers",
+      },
+    ],
   },
 };
 

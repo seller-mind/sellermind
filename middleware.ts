@@ -41,6 +41,16 @@ export function middleware(request: NextRequest) {
     return NextResponse.next()
   }
 
+  // 4. Etsy audit endpoint — must stay reachable from any network.
+  // The iOS app is not distributed in mainland China, Hong Kong, Macau or
+  // Taiwan, so no CN storefront user can install it. Opening only this API
+  // path (never the site) leaves the web-facing geoblock, the legal-page
+  // whitelist and SEO behaviour untouched, while letting the app work from
+  // any network — review devices and our own test runs included.
+  if (path.startsWith('/api/etsy-audit')) {
+    return NextResponse.next()
+  }
+
   const cfCountry = request.headers.get('cf-ipcountry') || ''
   const vCountry = request.headers.get('x-vercel-ip-country') || ''
   const isCN = cfCountry === 'CN' || vCountry === 'CN'

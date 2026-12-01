@@ -4,6 +4,9 @@ export const metadata: Metadata = {
   title: "Free Etsy Fee Calculator Guide 2026 | SellerMind",
   description:
     "Download the ultimate guide to Etsy fees. Learn about all 7 fee types, calculate your true profit margin, and price your products for maximum profit.",
+  alternates: {
+    canonical: "https://thesellermind.com/resources/etsy-fee-guide",
+  },
   openGraph: {
     title: "Free Etsy Fee Calculator Guide 2026 | SellerMind",
     description:
@@ -11,6 +14,14 @@ export const metadata: Metadata = {
     url: "https://thesellermind.com/resources/etsy-fee-guide",
     siteName: "SellerMind",
     type: "website",
+    images: [
+      {
+        url: "https://thesellermind.com/og-image.jpg",
+        width: 1200,
+        height: 630,
+        alt: "SellerMind — AI Tools for Etsy Sellers",
+      },
+    ],
   },
 };
 
