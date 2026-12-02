@@ -74,6 +74,7 @@ export interface AuditErrorBody {
     code:
       | "INVALID_JSON"
       | "INVALID_URL"
+      | "INVALID_INPUT"
       | "RATE_LIMIT_EXCEEDED"
       | "DAILY_QUOTA_EXCEEDED"
       | "ETSY_FETCH_FAILED"

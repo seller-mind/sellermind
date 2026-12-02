@@ -1,17 +1,27 @@
 /**
  * SM Free Etsy SEO Checker — /api/etsy-audit POST handler.
  *
- * Pipeline:
- *   1. Parse body, validate URL (SSRF gate in lib/etsy-fetcher.ts)
- *   2. Three-layer rate limit (Upstash, fail-closed)
- *   3. Cache lookup (6h TTL keyed on canonical URL)
- *   4. Etsy fetch (5s timeout, 500KB cap, ≤3 redirects re-validated)
- *   5. Cheerio parse
- *   6. DeepSeek call (30s timeout, json_object response_format)
- *   7. Sanitize + clamp response → AuditResult
- *   8. Write cache, return success
+ * MODE: manual input (switched 2026-12-02).
  *
- * On any upstream failure after rate-limit check: ROLLBACK ip+global counters.
+ * History: this route used to take an Etsy listing URL and fetch it server-side.
+ * That path died permanently — Etsy fronts every listing with DataDome SaaS
+ * anti-bot, which blocks all cloud egress (Vercel / Cloudflare Workers / AWS /
+ * GCP alike; UA spoofing does not help). Confirmed 2026-06-30 via cf_ray logs.
+ * Etsy's own v3 API would be the legitimate route, but Etsy closed mainland-China
+ * developer signup in 2021-04 and has since removed China from the phone-country
+ * list entirely.
+ *
+ * So: users paste their title / tags / description, we score that. No network
+ * fetch, no anti-bot problem, and it works for drafts and listings that are not
+ * public yet.
+ *
+ * Pipeline:
+ *   1. Parse + validate body { title, tags, description, imageCount?, altCoverage? }
+ *   2. Build an EtsyListingSnapshot from the user input (pure, no I/O)
+ *   3. Three-layer rate limit (Upstash, fail-closed)
+ *   4. Groq call (6s timeout, json_object response_format)
+ *   5. Sanitize + clamp response → AuditResult
+ *   6. Return success (no cache — every submission is unique user content)
  *
  * Security headers: no-store + CORS thesellermind.com whitelist.
  */
@@ -19,37 +29,41 @@
 import { NextResponse } from "next/server";
 import OpenAI from "openai";
 import {
-  validateEtsyUrl,
-  fetchEtsyListing,
-  parseEtsyHtml,
-} from "@/lib/etsy-fetcher";
-import {
   checkEtsyRateLimit,
   extractClientIp,
   rateLimitBody,
   rollbackForIp,
-  readUrlCache,
-  writeUrlCache,
 } from "@/lib/etsy-rate-limit";
 import {
   ETSY_AUDIT_SYSTEM_PROMPT,
   buildEtsyUserPrompt,
   sanitizeAuditResult,
 } from "@/lib/etsy-prompt";
-import type { AuditApiResponse, AuditResult } from "@/lib/etsy-types";
+import type {
+  AuditApiResponse,
+  AuditResult,
+  EtsyListingSnapshot,
+} from "@/lib/etsy-types";
 
-// Force Node.js runtime — Cheerio uses Node APIs (PR Edge limit is 1MB
-// gzipped, but we're at ~600KB with cheerio + react-pdf isolated to /pdf route).
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const GROQ_TIMEOUT_MS = 6_000; // Groq Llama 4 Scout P50 ~2-4s; hobby 10s budget, Etsy fetch ~1-3s, leave 1s buffer
+const GROQ_TIMEOUT_MS = 6_000;
 const MODEL = "meta-llama/llama-4-scout-17b-16e-instruct";
 
 const ALLOWED_ORIGINS = new Set([
   "https://thesellermind.com",
   "https://www.thesellermind.com",
 ]);
+
+// ---- input bounds ----
+const TITLE_MIN = 3;
+const TITLE_MAX = 500;
+const DESC_MIN = 10;
+const DESC_MAX = 5_000;
+const TAGS_MAX = 20;
+const TAG_LEN_MAX = 80;
+const IMAGE_COUNT_MAX = 20;
 
 // ============ Helpers ============
 
@@ -85,29 +99,78 @@ function jsonResponse(
   });
 }
 
-// Anonymised log line (no listing title, no IP, no description).
+// Anonymised log line (no title, no IP, no description).
 function logAudit(payload: {
   status: number;
-  cached: boolean;
   parse_quality?: string;
-  fetch_status?: number;
   total_score?: number;
   grade?: string;
   cost_usd?: number;
   latency_ms: number;
   rate_limited?: string;
+  title_len?: number;
+  tag_count?: number;
+  desc_len?: number;
 }) {
   try {
     console.log(
       JSON.stringify({
         etsy_audit_log: true,
         ts: Date.now(),
+        mode: "manual",
         ...payload,
       })
     );
   } catch {
     /* never throw from a logger */
   }
+}
+
+function badInput(
+  req: Request,
+  message: string,
+  t0: number,
+  extra: Record<string, unknown> = {}
+) {
+  logAudit({ status: 400, latency_ms: Date.now() - t0, ...extra });
+  return jsonResponse(
+    { success: false, error: { code: "INVALID_INPUT", message } },
+    400,
+    req
+  );
+}
+
+/** Accepts an array of strings, or a newline / comma separated string. */
+function normalizeTags(raw: unknown): string[] {
+  let parts: string[] = [];
+  if (Array.isArray(raw)) {
+    parts = raw.filter((t): t is string => typeof t === "string");
+  } else if (typeof raw === "string") {
+    parts = raw.split(/[\n,]+/);
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const p of parts) {
+    const t = p.trim().replace(/^#/, "").trim();
+    if (!t) continue;
+    const key = t.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(t.slice(0, TAG_LEN_MAX));
+    if (out.length === TAGS_MAX) break;
+  }
+  return out;
+}
+
+function optionalNumber(v: unknown, lo: number, hi: number): number | null {
+  if (typeof v === "number" && Number.isFinite(v)) {
+    return Math.max(lo, Math.min(hi, v));
+  }
+  if (typeof v === "string" && v.trim() !== "") {
+    const n = Number(v);
+    if (Number.isFinite(n)) return Math.max(lo, Math.min(hi, n));
+  }
+  return null;
 }
 
 // ============ Handlers ============
@@ -124,7 +187,7 @@ export async function GET(req: Request) {
   return jsonResponse(
     {
       success: false,
-      error: { code: "INVALID_JSON", message: "Method not allowed. Use POST." },
+      error: { code: "INVALID_INPUT", message: "Method not allowed. Use POST." },
     },
     405,
     req,
@@ -134,13 +197,13 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   const t0 = Date.now();
-  let body: { url?: unknown };
+  let body: Record<string, unknown>;
 
   // ---- 1. body parse ----
   try {
-    body = (await req.json()) as { url?: unknown };
+    body = (await req.json()) as Record<string, unknown>;
   } catch {
-    logAudit({ status: 400, cached: false, latency_ms: Date.now() - t0 });
+    logAudit({ status: 400, latency_ms: Date.now() - t0 });
     return jsonResponse(
       { success: false, error: { code: "INVALID_JSON", message: "Body must be valid JSON." } },
       400,
@@ -148,24 +211,46 @@ export async function POST(req: Request) {
     );
   }
 
-  // ---- 2. URL validation (SSRF gate) ----
-  const validation = validateEtsyUrl(body.url);
-  if (!validation.ok || !validation.canonical || !validation.listing_id) {
-    logAudit({ status: 400, cached: false, latency_ms: Date.now() - t0 });
-    return jsonResponse(
-      {
-        success: false,
-        error: {
-          code: "INVALID_URL",
-          message: validation.reason || "Please paste a full Etsy listing URL.",
-        },
-      },
-      400,
-      req
+  // ---- 2. validate manual input ----
+  const title = typeof body.title === "string" ? body.title.trim() : "";
+  const description =
+    typeof body.description === "string" ? body.description.trim() : "";
+  const tags = normalizeTags(body.tags);
+
+  if (title.length < TITLE_MIN) {
+    return badInput(req, "Add your listing title first (at least a few words).", t0);
+  }
+  if (description.length < DESC_MIN) {
+    return badInput(
+      req,
+      "Add your listing description — even a rough draft is fine, we just need something to score.",
+      t0
     );
   }
-  const canonical = validation.canonical;
-  const listingId = validation.listing_id;
+  if (tags.length === 0) {
+    return badInput(
+      req,
+      "Add at least one tag. Paste them separated by commas or new lines (up to 13 for a real listing).",
+      t0
+    );
+  }
+
+  const imageCountRaw = optionalNumber(body.imageCount, 0, IMAGE_COUNT_MAX);
+  const altCoverageRaw = optionalNumber(body.altCoverage, 0, 1);
+
+  // -1 means "not provided" — the prompt renders that honestly and the model is
+  // told to keep the images dimension neutral instead of punishing the user.
+  const snapshot: EtsyListingSnapshot = {
+    url: "(manual input)",
+    listing_id: "(manual input)",
+    title: title.slice(0, TITLE_MAX),
+    tags,
+    description: description.slice(0, DESC_MAX),
+    image_count: imageCountRaw === null ? -1 : Math.round(imageCountRaw),
+    alt_coverage: altCoverageRaw === null ? -1 : altCoverageRaw,
+    // The user typed this directly, so there is no extraction uncertainty.
+    parse_quality: "high",
+  };
 
   // ---- 3. rate limit ----
   const ip = extractClientIp(req);
@@ -173,118 +258,22 @@ export async function POST(req: Request) {
   if (!rl.allowed) {
     logAudit({
       status: 429,
-      cached: false,
       latency_ms: Date.now() - t0,
       rate_limited: rl.layer,
     });
     const errBody = rateLimitBody(rl);
-    return jsonResponse(errBody, rl.layer === "window" ? 429 : 429, req, {
+    return jsonResponse(errBody, 429, req, {
       ...(rl.retryAfterSeconds
         ? { "Retry-After": String(rl.retryAfterSeconds) }
         : {}),
     });
   }
 
-  // ---- 4. cache lookup ----
-  let cachedHit = false;
-  try {
-    const cached = await readUrlCache(canonical);
-    if (cached) {
-      try {
-        const parsed = JSON.parse(cached) as AuditResult;
-        parsed.meta.cached = true;
-        cachedHit = true;
-        // Refund the counters — cache hit shouldn't count against the user.
-        await rollbackForIp(ip);
-        logAudit({
-          status: 200,
-          cached: true,
-          parse_quality: parsed.meta.parse_quality,
-          total_score: parsed.total_score,
-          grade: parsed.overall_grade,
-          latency_ms: Date.now() - t0,
-        });
-        return jsonResponse({ success: true, data: parsed }, 200, req);
-      } catch {
-        // bad cache value — fall through to live fetch
-      }
-    }
-  } catch {
-    /* cache read failure — fall through */
-  }
-  void cachedHit;
-
-  // ---- 5. fetch listing ----
-  const fetchResult = await fetchEtsyListing(canonical);
-  if (!fetchResult.ok || !fetchResult.body) {
-    await rollbackForIp(ip);
-    const isNotFound = fetchResult.status === 404 || fetchResult.status === 410;
-    logAudit({
-      status: isNotFound ? 404 : 502,
-      cached: false,
-      fetch_status: fetchResult.status,
-      latency_ms: Date.now() - t0,
-    });
-    const _host = req.headers.get("host") || "";
-    const _isPreview = _host.endsWith(".vercel.app");
-    const _dbgSuffix = _isPreview
-      ? ` [DBG status=${fetchResult.status} err=${fetchResult.error}]`
-      : "";
-    return jsonResponse(
-      {
-        success: false,
-        error: {
-          code: isNotFound ? "ETSY_NOT_FOUND" : "ETSY_FETCH_FAILED",
-          message: isNotFound
-            ? `Etsy returned 404 for this listing. Make sure the URL is current and public.${_dbgSuffix}`
-            : `Couldn't read this listing from Etsy right now (they may be busy). Try again in ~30s, or paste your title/tags/description into our other free tool /tools/etsy-seo-tool.${_dbgSuffix}`,
-          ...(_isPreview
-            ? {
-                debug: {
-                  fetch_status: fetchResult.status,
-                  fetch_error: fetchResult.error,
-                  fetch_url: canonical,
-                },
-              }
-            : {}),
-        },
-      },
-      isNotFound ? 404 : 502,
-      req
-    );
-  }
-
-  // ---- 6. parse ----
-  let snapshot;
-  try {
-    snapshot = parseEtsyHtml(fetchResult.body, canonical, listingId);
-  } catch (err) {
-    await rollbackForIp(ip);
-    console.error("[etsy-audit] parse error:", err instanceof Error ? err.message : err);
-    logAudit({
-      status: 502,
-      cached: false,
-      fetch_status: fetchResult.status,
-      latency_ms: Date.now() - t0,
-    });
-    return jsonResponse(
-      {
-        success: false,
-        error: {
-          code: "ETSY_FETCH_FAILED",
-          message: "We couldn't parse this listing's page. Try again — Etsy occasionally rotates page layout.",
-        },
-      },
-      502,
-      req
-    );
-  }
-
-  // ---- 7. DeepSeek ----
+  // ---- 4. Groq ----
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
     await rollbackForIp(ip);
-    logAudit({ status: 503, cached: false, latency_ms: Date.now() - t0 });
+    logAudit({ status: 503, latency_ms: Date.now() - t0 });
     return jsonResponse(
       {
         success: false,
@@ -333,9 +322,10 @@ export async function POST(req: Request) {
     );
     logAudit({
       status: 502,
-      cached: false,
-      parse_quality: snapshot.parse_quality,
       latency_ms: Date.now() - t0,
+      title_len: snapshot.title.length,
+      tag_count: snapshot.tags.length,
+      desc_len: snapshot.description.length,
     });
     return jsonResponse(
       {
@@ -350,25 +340,20 @@ export async function POST(req: Request) {
     );
   }
 
-  // ---- 8. cache write + return ----
-  try {
-    await writeUrlCache(canonical, JSON.stringify(analysis));
-  } catch {
-    /* swallow — caching is best-effort */
-  }
-
+  // ---- 5. return ----
   // Rough Groq cost estimate for telemetry only (not user-facing).
   // Llama 4 Scout: $0.11/1M input + $0.34/1M output. ~1k in + 0.8k out per audit.
   const approxCost = 0.00038;
   logAudit({
     status: 200,
-    cached: false,
     parse_quality: snapshot.parse_quality,
-    fetch_status: fetchResult.status,
     total_score: analysis.total_score,
     grade: analysis.overall_grade,
     cost_usd: approxCost,
     latency_ms: Date.now() - t0,
+    title_len: snapshot.title.length,
+    tag_count: snapshot.tags.length,
+    desc_len: snapshot.description.length,
   });
 
   return jsonResponse({ success: true, data: analysis }, 200, req);

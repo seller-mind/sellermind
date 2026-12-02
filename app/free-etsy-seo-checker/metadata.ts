@@ -6,11 +6,12 @@ const URL = `${BASE}/free-etsy-seo-checker`;
 export const etsySeoCheckerMetadata: Metadata = {
   title: "Free Etsy SEO Checker — Score Your Listing in 10 Seconds | SellerMind",
   description:
-    "Paste your Etsy listing URL. Get a 4-dimension SEO score (Title / Tags / Description / Images) with 3 prioritized fixes — instantly, no signup, no email. Free preview from SellerMind.",
+    "Paste your Etsy listing title, tags and description. Get a 4-dimension SEO score (Title / Tags / Description / Images) with 3 prioritized fixes — instantly, no signup, no email. Free preview from SellerMind.",
   alternates: { canonical: URL },
   openGraph: {
     title: "Free Etsy SEO Checker",
-    description: "4-dimension score on your Etsy listing in 10 seconds. Free, no signup.",
+    description:
+      "4-dimension score on your Etsy listing copy in 10 seconds. Free, no signup.",
     url: URL,
     siteName: "SellerMind",
     images: [{ url: `${BASE}/og-image.jpg`, width: 1200, height: 630 }],
@@ -19,7 +20,7 @@ export const etsySeoCheckerMetadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "Free Etsy SEO Checker",
-    description: "4-dimension score on your Etsy listing in 10 seconds. Free.",
+    description: "4-dimension score on your Etsy listing copy in 10 seconds. Free.",
     images: [`${BASE}/og-image.jpg`],
   },
   robots: { index: true, follow: true },
@@ -34,7 +35,7 @@ export const SOFTWARE_APPLICATION_JSONLD = {
   operatingSystem: "Any",
   offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
   description:
-    "Free 4-dimensional Etsy listing SEO checker. Paste a URL, get an instant score with 3 prioritized fixes. No signup.",
+    "Free 4-dimensional Etsy listing SEO checker. Paste your title, tags and description, get an instant score with 3 prioritized fixes. No signup.",
   url: URL,
   publisher: {
     "@type": "Organization",
@@ -57,10 +58,18 @@ export const FAQ_JSONLD = {
     },
     {
       "@type": "Question",
-      name: "Do you store my listing URL or content?",
+      name: "Why do I have to paste my copy instead of just giving a URL?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "We don't persist your listing title, description, or URL. The 6-hour cache only stores the audit JSON output keyed by a hash of the URL, so a repeat of the same URL is cheap. Read the privacy page for the full disclosure.",
+        text: "Etsy puts every listing behind DataDome, an anti-bot service that blocks server-side requests from all cloud providers, including ours. So we cannot read your listing for you from the server. Pasting title, tags and description takes about 20 seconds and produces the same audit. If you would rather not copy-paste, install the bookmarklet: it reads the page inside your own browser, where the block does not apply.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Do you store my listing content?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "No. Your title, tags and description are sent to our scoring API, passed to the model, and discarded. Nothing is written to a database and nothing is cached. We only log anonymous telemetry (HTTP status, score bucket, latency, field lengths) for monitoring.",
       },
     },
     {
@@ -68,7 +77,7 @@ export const FAQ_JSONLD = {
       name: "Why do you cap audits at 5 per day?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "Each audit costs us about $0.004 in DeepSeek API spend. As a single-founder indie tool we cap total spend at $0.20/day. Bulk store audits are not available yet. For now, you can batch-generate optimized copy for up to 20 listings with our batch tool at https://thesellermind.com/tools/batch",
+        text: "Each audit costs us about $0.0004 in Groq API spend. As a single-founder indie tool we cap total spend at $0.20/day. Bulk store audits are not available yet. For now, you can batch-generate optimized copy for up to 20 listings with our batch tool at https://thesellermind.com/tools/batch",
       },
     },
     {

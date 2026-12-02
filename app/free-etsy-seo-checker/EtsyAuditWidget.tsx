@@ -3,13 +3,17 @@
 /**
  * SM Free Etsy SEO Checker — interactive client component.
  *
+ * MODE: manual input (switched 2026-12-02).
+ * The URL-fetch path is gone for good (Etsy DataDome blocks all cloud egress),
+ * so the primary form now takes title / tags / description typed by the seller.
+ * The bookmarklet flow stays as the "read my live listing" shortcut.
+ *
  * Responsibility:
- *   - Validate URL client-side (mirror of server regex)
+ *   - Collect title / tags / description (+ optional gallery info)
  *   - Submit to /api/etsy-audit
  *   - Render 4-dimension dashboard + top 3 priorities + before/after
  *   - Trigger PDF download via /api/etsy-audit/pdf
- *   - Loading-phase UX (porting Validator CRO P0 patch)
- *   - 429 friendly fallback message (alias=Haimo)
+ *   - Accept a bookmarklet result via #r=<base64-json>
  *
  * Hardening:
  *   - All AuditResult string fields are React children (auto-escaped — XSS safe)
@@ -26,14 +30,22 @@ import type {
   ImpactLevel,
 } from "@/lib/etsy-types";
 
-const ETSY_URL_RE =
-  /^https?:\/\/(www\.)?etsy\.com\/listing\/\d+(\/[^?#]*)?(\?[^#]*)?(#.*)?$/i;
-
 const LOADING_PHASES: { ms: number; text: string }[] = [
-  { ms: 0, text: "Fetching your listing from Etsy…" },
-  { ms: 2500, text: "Parsing title, tags, description, images…" },
-  { ms: 5000, text: "Scoring 4 SEO dimensions…" },
-  { ms: 8000, text: "Drafting your prioritized fixes…" },
+  { ms: 0, text: "Reading your title, tags and description…" },
+  { ms: 2200, text: "Scoring 4 SEO dimensions…" },
+  { ms: 4500, text: "Drafting your prioritized fixes…" },
+];
+
+const ETSY_TITLE_LIMIT = 140;
+const ETSY_TAG_LIMIT = 13;
+
+const ALT_OPTIONS: { value: string; label: string }[] = [
+  { value: "", label: "Not sure / skip" },
+  { value: "1", label: "Every photo has alt text" },
+  { value: "0.8", label: "Most of them do" },
+  { value: "0.5", label: "About half" },
+  { value: "0.2", label: "Only a few" },
+  { value: "0", label: "None of them do" },
 ];
 
 function gradeStyles(g: Grade): string {
@@ -58,6 +70,22 @@ function impactStyles(i: ImpactLevel): string {
     default:
       return "bg-emerald-100 text-emerald-800 border-emerald-300";
   }
+}
+
+/** Must mirror the server's normalizeTags so the counter matches what we score. */
+function parseTags(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const p of raw.split(/[\n,]+/)) {
+    const t = p.trim().replace(/^#/, "").trim();
+    if (!t) continue;
+    const key = t.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(t);
+    if (out.length === 20) break;
+  }
+  return out;
 }
 
 function DimensionCard({
@@ -89,7 +117,12 @@ function DimensionCard({
 }
 
 export default function EtsyAuditWidget() {
-  const [url, setUrl] = useState("");
+  const [title, setTitle] = useState("");
+  const [tagsRaw, setTagsRaw] = useState("");
+  const [description, setDescription] = useState("");
+  const [imageCount, setImageCount] = useState("");
+  const [altCoverage, setAltCoverage] = useState("");
+
   const [submitting, setSubmitting] = useState(false);
   const [phase, setPhase] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -124,7 +157,12 @@ export default function EtsyAuditWidget() {
     }
   }, []);
 
-  const urlValid = useMemo(() => ETSY_URL_RE.test(url.trim()), [url]);
+  const tagList = useMemo(() => parseTags(tagsRaw), [tagsRaw]);
+
+  const canSubmit =
+    title.trim().length >= 3 &&
+    description.trim().length >= 10 &&
+    tagList.length >= 1;
 
   // Loading-phase rotator
   useEffect(() => {
@@ -155,7 +193,7 @@ export default function EtsyAuditWidget() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!urlValid || submitting) return;
+    if (!canSubmit || submitting) return;
     setSubmitting(true);
     setError(null);
     setAudit(null);
@@ -164,17 +202,24 @@ export default function EtsyAuditWidget() {
       const res = await fetch("/api/etsy-audit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: url.trim() }),
+        body: JSON.stringify({
+          title: title.trim(),
+          tags: tagList,
+          description: description.trim(),
+          imageCount: imageCount === "" ? undefined : Number(imageCount),
+          altCoverage: altCoverage === "" ? undefined : Number(altCoverage),
+        }),
       });
       const data = (await res.json()) as AuditApiResponse;
       if (!data.success) {
+        const message =
+          (data as { error?: { message?: string } }).error?.message || "";
         if (res.status === 429) {
           setError(
-            data.error.message ||
-              "Slow down — please wait ~30 seconds between audits. — Haimo"
+            message || "Slow down — please wait ~30 seconds between audits. — Haimo"
           );
         } else {
-          setError(data.error.message || "Something went wrong. Please try again.");
+          setError(message || "Something went wrong. Please try again.");
         }
         return;
       }
@@ -221,7 +266,11 @@ export default function EtsyAuditWidget() {
   function handleReset() {
     setAudit(null);
     setError(null);
-    setUrl("");
+    setTitle("");
+    setTagsRaw("");
+    setDescription("");
+    setImageCount("");
+    setAltCoverage("");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -232,45 +281,175 @@ export default function EtsyAuditWidget() {
         onSubmit={handleSubmit}
         className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm md:p-8"
       >
-        {/* Banner — recommend the bookmarklet flow (more reliable than URL fetch) */}
-        <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-          <strong>⚡ Faster, more reliable:</strong> install the{" "}
-          <a href="#install-bookmarklet" className="font-semibold text-[#B45309] underline">
-            SellerMind bookmarklet
-          </a>{" "}
-          (30s, one-time). Then click it on any Etsy listing tab to audit
-          instantly — no URL pasting, no fetch failures.
-        </div>
-        <label htmlFor="etsy-url" className="block text-sm font-medium text-stone-800">
-          Your Etsy listing URL
-        </label>
-        <input
-          id="etsy-url"
-          type="url"
-          inputMode="url"
-          autoComplete="off"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://www.etsy.com/listing/123456789/your-product-name"
-          className="mt-2 w-full rounded-lg border border-stone-300 bg-white px-4 py-3 text-stone-900 placeholder:text-stone-400 focus:border-[#E07A5F] focus:outline-none focus:ring-2 focus:ring-[#E07A5F]/30"
-          disabled={submitting}
-          maxLength={2048}
-          required
-        />
-        <p className="mt-2 text-xs text-stone-500">
-          {urlValid
-            ? "Looks like a valid Etsy listing URL ✓"
-            : "Paste a full URL like https://www.etsy.com/listing/123/your-product"}
+        <h2 className="text-xl font-bold text-stone-900">
+          Check your listing copy
+        </h2>
+        <p className="mt-1 text-sm text-stone-600">
+          Copy and paste straight from your Etsy listing editor. Nothing is
+          fetched from Etsy and nothing is stored.
         </p>
+
+        {/* --- Title --- */}
+        <div className="mt-6">
+          <label htmlFor="listing-title" className="block text-sm font-medium text-stone-800">
+            Listing title
+          </label>
+          <input
+            id="listing-title"
+            type="text"
+            autoComplete="off"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Handmade silver pendant necklace, minimalist gift for her"
+            className="mt-2 w-full rounded-lg border border-stone-300 bg-white px-4 py-3 text-stone-900 placeholder:text-stone-400 focus:border-[#E07A5F] focus:outline-none focus:ring-2 focus:ring-[#E07A5F]/30"
+            disabled={submitting}
+            maxLength={500}
+          />
+          <p className="mt-1.5 text-xs text-stone-500">
+            {title.trim().length} chars
+            {title.trim().length > ETSY_TITLE_LIMIT && (
+              <span className="text-amber-700">
+                {" "}
+                — over Etsy&apos;s {ETSY_TITLE_LIMIT}-char limit
+              </span>
+            )}
+            {title.trim().length > 0 && title.trim().length < ETSY_TITLE_LIMIT && (
+              <span className="text-stone-400">
+                {" "}
+                — Etsy allows up to {ETSY_TITLE_LIMIT}
+              </span>
+            )}
+          </p>
+        </div>
+
+        {/* --- Tags --- */}
+        <div className="mt-5">
+          <label htmlFor="listing-tags" className="block text-sm font-medium text-stone-800">
+            Tags
+          </label>
+          <textarea
+            id="listing-tags"
+            rows={3}
+            value={tagsRaw}
+            onChange={(e) => setTagsRaw(e.target.value)}
+            placeholder={"silver necklace, minimalist jewelry, gift for her, handmade pendant"}
+            className="mt-2 w-full rounded-lg border border-stone-300 bg-white px-4 py-3 text-stone-900 placeholder:text-stone-400 focus:border-[#E07A5F] focus:outline-none focus:ring-2 focus:ring-[#E07A5F]/30"
+            disabled={submitting}
+            maxLength={1_200}
+          />
+          <p className="mt-1.5 text-xs text-stone-500">
+            {tagList.length} tag{tagList.length === 1 ? "" : "s"} detected
+            {tagList.length > 0 && tagList.length < ETSY_TAG_LIMIT && (
+              <span className="text-amber-700">
+                {" "}
+                — you can use {ETSY_TAG_LIMIT}
+              </span>
+            )}
+            {tagList.length >= ETSY_TAG_LIMIT && (
+              <span className="text-emerald-700"> — all {ETSY_TAG_LIMIT} slots used</span>
+            )}
+            <span className="text-stone-400"> · separate with commas or new lines</span>
+          </p>
+        </div>
+
+        {/* --- Description --- */}
+        <div className="mt-5">
+          <label
+            htmlFor="listing-description"
+            className="block text-sm font-medium text-stone-800"
+          >
+            Description
+          </label>
+          <textarea
+            id="listing-description"
+            rows={7}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Paste your full listing description. The first two lines matter most — that's what buyers see before 'read more'."
+            className="mt-2 w-full rounded-lg border border-stone-300 bg-white px-4 py-3 text-stone-900 placeholder:text-stone-400 focus:border-[#E07A5F] focus:outline-none focus:ring-2 focus:ring-[#E07A5F]/30"
+            disabled={submitting}
+            maxLength={5_000}
+          />
+          <p className="mt-1.5 text-xs text-stone-500">
+            {description.trim().length} chars
+            {description.trim().length > 0 && description.trim().length < 160 && (
+              <span className="text-amber-700">
+                {" "}
+                — short. Aim for 160+ to give the scorer something to work with
+              </span>
+            )}
+          </p>
+        </div>
+
+        {/* --- Gallery (optional) --- */}
+        <div className="mt-5 rounded-lg border border-stone-200 bg-stone-50 p-4">
+          <p className="text-sm font-medium text-stone-800">
+            Photos <span className="font-normal text-stone-500">(optional)</span>
+          </p>
+          <p className="mt-1 text-xs text-stone-500">
+            We can&apos;t see your gallery, so this is self-reported. Leave it blank
+            and the Images dimension is scored neutral instead of guessed.
+          </p>
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="image-count"
+                className="block text-xs font-medium text-stone-600"
+              >
+                How many photos?
+              </label>
+              <input
+                id="image-count"
+                type="number"
+                min={0}
+                max={20}
+                value={imageCount}
+                onChange={(e) => setImageCount(e.target.value)}
+                placeholder="e.g. 8"
+                className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:border-[#E07A5F] focus:outline-none focus:ring-2 focus:ring-[#E07A5F]/30"
+                disabled={submitting}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="alt-coverage"
+                className="block text-xs font-medium text-stone-600"
+              >
+                Alt text coverage
+              </label>
+              <select
+                id="alt-coverage"
+                value={altCoverage}
+                onChange={(e) => setAltCoverage(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-[#E07A5F] focus:outline-none focus:ring-2 focus:ring-[#E07A5F]/30"
+                disabled={submitting}
+              >
+                {ALT_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
         <button
           type="submit"
-          disabled={!urlValid || submitting}
-          className="mt-4 w-full rounded-lg bg-[#E07A5F] px-6 py-3 font-semibold text-white shadow-sm transition hover:bg-[#C96A52] disabled:cursor-not-allowed disabled:bg-stone-300"
+          disabled={!canSubmit || submitting}
+          className="mt-5 w-full rounded-lg bg-[#E07A5F] px-6 py-3 font-semibold text-white shadow-sm transition hover:bg-[#C96A52] disabled:cursor-not-allowed disabled:bg-stone-300"
         >
           {submitting ? LOADING_PHASES[phase].text : "Get my SEO score →"}
         </button>
+
+        {!canSubmit && !submitting && (
+          <p className="mt-2 text-center text-xs text-stone-500">
+            Fill in title, at least one tag, and a description to unlock scoring.
+          </p>
+        )}
+
         <p className="mt-3 text-center text-xs text-stone-500">
-          Free • No signup • Privacy-first • 5 audits/IP/day · URL fetch may fail (Etsy DataDome) — bookmarklet is the reliable path
+          Free • No signup • Privacy-first • 5 audits/IP/day
         </p>
       </form>
 
@@ -281,11 +460,8 @@ export default function EtsyAuditWidget() {
             <p className="font-medium">We couldn&apos;t complete that audit.</p>
             <p className="mt-1 text-sm">{error}</p>
             <p className="mt-3 text-xs text-red-700/70">
-              If this keeps happening, paste the title / tags / description into{" "}
-              <a className="underline" href="/tools/etsy-seo-tool">
-                our other free tool
-              </a>{" "}
-              instead.
+              If this keeps happening, try again in a minute — the AI backend
+              occasionally rate-limits.
             </p>
           </div>
         )}
@@ -317,12 +493,6 @@ export default function EtsyAuditWidget() {
               <blockquote className="mt-5 border-l-4 border-[#E07A5F] pl-4 italic text-stone-700">
                 &ldquo;{audit.one_brutal_line}&rdquo;
               </blockquote>
-              {audit.meta.cached && (
-                <p className="mt-3 text-xs text-stone-500">
-                  Cached audit (same URL within 6h). It didn&apos;t count against
-                  your daily quota.
-                </p>
-              )}
             </div>
 
             {/* 4 dimensions */}
@@ -402,7 +572,7 @@ export default function EtsyAuditWidget() {
                 onClick={handleReset}
                 className="flex-1 rounded-lg border border-stone-300 bg-white px-5 py-3 font-medium text-stone-800 transition hover:bg-stone-50"
               >
-                Audit another listing
+                Check another listing
               </button>
             </div>
 
@@ -425,4 +595,3 @@ export default function EtsyAuditWidget() {
     </div>
   );
 }
-

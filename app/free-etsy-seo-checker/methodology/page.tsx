@@ -81,6 +81,11 @@ export default function MethodologyPage() {
           <li>Image count ≥ 10 (+10); 7–9 (+7); 4–6 (+4); &lt; 4 (+1).</li>
           <li>Alt text coverage × 10 (max +10).</li>
           <li>Primary image text overlay / branding signal (+5).</li>
+          <li>
+            Photo data is self-reported. If you leave the photo fields blank, this
+            dimension gets a neutral 12/25 instead of a guess — the other three
+            dimensions are unaffected.
+          </li>
         </ul>
 
         <h2 className="mt-6 text-lg font-semibold text-stone-900">

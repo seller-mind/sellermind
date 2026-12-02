@@ -18,8 +18,12 @@ const FAQS = [
     a: "Yes. No signup, no email, no card. Free for everyone — capped at 5 audits per IP per day to keep AI costs sustainable for a small indie team.",
   },
   {
-    q: "Do you store my listing URL or content?",
-    a: "No raw listing content is persisted on our servers. The bookmarklet runs in your browser, sends a compact summary to our API, and the listing data is discarded once the audit completes. We only log anonymous telemetry (HTTP status, score bucket, latency) for monitoring.",
+    q: "Why do I have to paste my copy instead of just giving a URL?",
+    a: "Etsy puts every listing behind DataDome, an anti-bot service that blocks server-side requests from all cloud providers — including ours. So we can't read your listing for you from the server. Pasting title, tags and description takes about 20 seconds and gives you the same audit. If you'd rather not copy-paste, use the bookmarklet below: it reads the page inside your own browser, where the block doesn't apply.",
+  },
+  {
+    q: "Do you store my listing content?",
+    a: "No. Your title, tags and description are sent to our scoring API, passed to the model, and discarded — nothing is written to a database and nothing is cached. We only log anonymous telemetry (HTTP status, score bucket, latency, field lengths) for monitoring.",
   },
   {
     q: "Why do you cap audits at 5 per day?",
@@ -37,7 +41,7 @@ const FAQS = [
 
 export default function FreeEtsySeoCheckerPage() {
   return (
-    <main className="mx-auto max-w-3xl px-4 py-10 md:py-16" data-tool-version="etsy-seo-v0.1">
+    <main className="mx-auto max-w-3xl px-4 py-10 md:py-16" data-tool-version="etsy-seo-v0.2">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(SOFTWARE_APPLICATION_JSONLD) }}
@@ -56,30 +60,33 @@ export default function FreeEtsySeoCheckerPage() {
           Free Etsy Listing SEO Checker
         </h1>
         <p className="mt-3 text-base text-stone-600 md:text-lg">
-          Install our one-click bookmarklet, then click it on any Etsy listing tab —
-          get a 4-dimension score (Title / Tags / Description / Images) plus
-          3 prioritized fixes in 5&nbsp;seconds.
+          Paste your listing title, tags and description. Get a 4-dimension score
+          (Title / Tags / Description / Images) plus 3 prioritized fixes in
+          5&nbsp;seconds — free, no signup.
         </p>
         <p className="mt-4 text-xs text-stone-500">
           Free • No signup • Privacy-first • Open methodology
         </p>
       </header>
 
-      {/* Bookmarklet install zone */}
+      {/* Tool widget — manual input is the primary path */}
+      <EtsyAuditWidget />
+
+      {/* Bookmarklet — shortcut for people who already have the listing open */}
       <section
         id="install-bookmarklet"
-        className="mb-10 rounded-2xl border border-[#E07A5F]/30 bg-gradient-to-br from-[#FFF5EE] to-[#FCEAE7] p-6 md:p-8"
+        className="mt-12 rounded-2xl border border-stone-200 bg-gradient-to-br from-[#FFF5EE] to-[#FCEAE7] p-6 md:p-8"
       >
         <p className="text-xs font-semibold uppercase tracking-widest text-[#E07A5F]">
-          Recommended · 30-second setup
+          Optional shortcut · 30-second setup
         </p>
         <h2 className="mt-2 text-2xl font-bold text-stone-900">
-          Install the SellerMind bookmarklet
+          Rather not copy-paste? Use the bookmarklet
         </h2>
         <p className="mt-2 text-sm text-stone-700">
-          Etsy uses anti-bot protection that blocks direct URL fetches from cloud
-          servers. The bookmarklet runs in <em>your own browser</em>, so it always
-          works on any public Etsy listing you can view.
+          The bookmarklet reads the listing page inside <em>your own browser</em>,
+          so it also picks up your photo count and alt text automatically — the one
+          thing the manual form has to ask you about.
         </p>
 
         <div className="mt-5 rounded-xl border border-stone-200 bg-white p-5">
@@ -93,7 +100,7 @@ export default function FreeEtsySeoCheckerPage() {
           </p>
           <p className="mt-2 text-sm text-stone-700">
             A small orange box appears in the top-right corner. After a few
-            seconds your audit report opens in a new tab — no URL pasting, no
+            seconds your audit report opens in a new tab — no copy-paste, no
             sign-up.
           </p>
         </div>
@@ -110,9 +117,6 @@ export default function FreeEtsySeoCheckerPage() {
         </p>
       </section>
 
-      {/* Tool widget */}
-      <EtsyAuditWidget />
-
       {/* How it works */}
       <section className="mt-14">
         <h2 className="text-xl font-semibold text-stone-900">How it works</h2>
@@ -120,22 +124,23 @@ export default function FreeEtsySeoCheckerPage() {
           <li className="rounded-xl border border-stone-200 bg-white p-5">
             <p className="text-sm font-semibold text-[#E07A5F]">Step 1</p>
             <p className="mt-1 text-sm text-stone-700">
-              Drag our bookmarklet button to your bookmarks bar (30s, one-time).
+              Copy your title, tags and description out of the Etsy listing editor
+              and paste them into the form above.
             </p>
           </li>
           <li className="rounded-xl border border-stone-200 bg-white p-5">
             <p className="text-sm font-semibold text-[#E07A5F]">Step 2</p>
             <p className="mt-1 text-sm text-stone-700">
-              Open any public Etsy listing in your browser and click the bookmark.
-              It reads the page in <em>your</em> browser and POSTs a compact
-              summary to our scoring API.
+              We score each field against a published rubric — title length and
+              keyword placement, tag count and intent, description hooks, photo
+              count and alt coverage.
             </p>
           </li>
           <li className="rounded-xl border border-stone-200 bg-white p-5">
             <p className="text-sm font-semibold text-[#E07A5F]">Step 3</p>
             <p className="mt-1 text-sm text-stone-700">
-              Your audit opens in a new tab: 0–100 score, 4-dimension breakdown,
-              3 prioritized fixes, and a title rewrite. Download a PDF if you want.
+              You get a 0–100 score, a 4-dimension breakdown, 3 prioritized fixes,
+              and a title rewrite. Download a PDF if you want.
             </p>
           </li>
         </ol>
@@ -196,4 +201,3 @@ export default function FreeEtsySeoCheckerPage() {
     </main>
   );
 }
-
