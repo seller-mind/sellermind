@@ -26,11 +26,8 @@ import { createHash } from "crypto";
 // ============ Config ============
 
 export const ETSY_RL_PER_IP_WINDOW_SEC = 30;
-// 2026-12-02 TEMP RAISE — App Review screen recording (build 3, Guideline 2.1).
-// Apple needs a live-analysis demo and the site-wide daily cap was already
-// spent. Revert to 5 / 65 as soon as the recording is captured.
-export const ETSY_RL_PER_IP_DAILY_CAP = 20;
-export const ETSY_RL_GLOBAL_DAILY_CAP = 200;
+export const ETSY_RL_PER_IP_DAILY_CAP = 5;
+export const ETSY_RL_GLOBAL_DAILY_CAP = 65;
 export const ETSY_URL_CACHE_TTL_SEC = 6 * 3600;
 
 // KV prefix isolates this tool's keys from any other product on the same
