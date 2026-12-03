@@ -8,14 +8,14 @@
  * Layers (defence-in-depth — red-team #6 race condition + #2 budget drain):
  *   1. Per-IP 30s window — anti-burst (Lua-style atomic SET-NX-EX)
  *   2. Per-IP daily cap = 5 audits/day
- *   3. Global daily cap = 65 audits/day (caps DeepSeek cost at <$0.20/day)
+ *   3. Global daily cap = 65 audits/day (caps Groq gpt-oss-120b cost at <$0.06/day)
  *
  * Plus URL-hash cache (6h TTL) — saves Etsy ToS reputation + DeepSeek spend.
  *
  * Failure mode: FAIL-CLOSED. If Upstash REST is unreachable we DENY the
  * request (vs. fail-open for global-quota.ts on the legacy supabase quota).
  * Reasoning: this tool is a public unauthenticated endpoint sitting on top
- * of a $0.20/day budget — degraded service is preferable to budget drain.
+ * of a $0.06/day budget — degraded service is preferable to budget drain.
  *
  * IP handling: hashed (SHA-256, first 12 hex) before use as KV key. Prevents
  * the KV from doubling as a "who-audited-what" reverse index. #129 / GDPR.
@@ -399,7 +399,7 @@ export function rateLimitBody(decision: RateLimitDecision): {
     error: {
       code: "DAILY_QUOTA_EXCEEDED",
       message:
-        "Daily free quota for the whole site reached. We cap AI cost at $0.20/day. Try again tomorrow. — Haimo",
+        "Daily free quota for the whole site reached. We cap AI cost at $0.06/day. Try again tomorrow. — Haimo",
       resetAt: decision.resetAt,
     },
   };
