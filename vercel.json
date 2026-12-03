@@ -4,6 +4,12 @@
   "devCommand": "npm run dev",
   "installCommand": "npm install",
   "regions": ["iad1"],
+  "crons": [
+    {
+      "path": "/api/health/upstash",
+      "schedule": "17 3 * * *"
+    }
+  ],
   "headers": [
     {
       "source": "/sw.js",
