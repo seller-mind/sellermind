@@ -115,6 +115,7 @@ export async function GET(req: Request) {
       try {
         const j = JSON.parse(txt) as { data?: { id?: string }[] };
         const ids = (j.data || []).map((m) => m.id || "");
+        out.groqHasOss120 = ids.includes("openai/gpt-oss-120b");
         out.groqHasScout = ids.includes("meta-llama/llama-4-scout-17b-16e-instruct");
         out.groqModelCount = ids.length;
       } catch {
@@ -134,9 +135,10 @@ export async function GET(req: Request) {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: "meta-llama/llama-4-scout-17b-16e-instruct",
-          max_tokens: 8,
-          messages: [{ role: "user", content: "say ok" }],
+          model: "openai/gpt-oss-120b",
+          max_tokens: 16,
+          reasoning_effort: "low",
+          messages: [{ role: "user", content: "Reply with the single word: ok" }],
         }),
         signal: AbortSignal.timeout(8_000),
       });

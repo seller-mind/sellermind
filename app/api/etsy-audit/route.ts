@@ -48,8 +48,14 @@ import type {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const GROQ_TIMEOUT_MS = 6_000;
-const MODEL = "meta-llama/llama-4-scout-17b-16e-instruct";
+const GROQ_TIMEOUT_MS = 10_000;
+// Groq retired meta-llama/llama-4-scout-17b-16e-instruct for free/developer
+// tiers on 2026-07-17 (calls now return 404 model_not_found). Groq names
+// openai/gpt-oss-120b as the replacement. It is a reasoning model, so we pin
+// reasoning_effort to "low": the scoring task is structured extraction, not
+// deep reasoning, and reasoning tokens are billed as output.
+const MODEL = "openai/gpt-oss-120b";
+const REASONING_EFFORT = "low" as const;
 
 const ALLOWED_ORIGINS = new Set([
   "https://thesellermind.com",
@@ -295,8 +301,9 @@ export async function POST(req: Request) {
       {
         model: MODEL,
         temperature: 0.3,
-        max_tokens: 1_100,
+        max_tokens: 2_000,
         response_format: { type: "json_object" },
+        reasoning_effort: REASONING_EFFORT,
         messages: [
           { role: "system", content: ETSY_AUDIT_SYSTEM_PROMPT },
           { role: "user", content: buildEtsyUserPrompt(snapshot) },
@@ -342,8 +349,9 @@ export async function POST(req: Request) {
 
   // ---- 5. return ----
   // Rough Groq cost estimate for telemetry only (not user-facing).
-  // Llama 4 Scout: $0.11/1M input + $0.34/1M output. ~1k in + 0.8k out per audit.
-  const approxCost = 0.00038;
+  // gpt-oss-120b: $0.15/1M input + $0.60/1M output. ~1.65k in + ~1.1k out
+  // (reasoning_effort=low keeps reasoning tokens near 200).
+  const approxCost = 0.00091;
   logAudit({
     status: 200,
     parse_quality: snapshot.parse_quality,
