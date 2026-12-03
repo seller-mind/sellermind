@@ -97,5 +97,56 @@ export async function GET(req: Request) {
   }
   out.pgMs = Date.now() - t3;
 
+  // 5) Groq reachability + model availability (this is the current 502 suspect)
+  const gk = process.env.GROQ_API_KEY;
+  out.groqKeyPresent = Boolean(gk);
+  out.groqKeyLen = gk ? gk.length : 0;
+  if (gk) {
+    const t4 = Date.now();
+    try {
+      const res = await fetch("https://api.groq.com/openai/v1/models", {
+        headers: { Authorization: `Bearer ${gk}` },
+        signal: AbortSignal.timeout(8_000),
+      });
+      out.groqModelsStatus = res.status;
+      const txt = await res.text();
+      out.groqModelsBody = txt.slice(0, 300);
+      // does our model still exist / is it listed?
+      try {
+        const j = JSON.parse(txt) as { data?: { id?: string }[] };
+        const ids = (j.data || []).map((m) => m.id || "");
+        out.groqHasScout = ids.includes("meta-llama/llama-4-scout-17b-16e-instruct");
+        out.groqModelCount = ids.length;
+      } catch {
+        out.groqModelsParse = "not-json";
+      }
+    } catch (e) {
+      out.groqModelsError = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+    }
+    out.groqModelsMs = Date.now() - t4;
+
+    const t5 = Date.now();
+    try {
+      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${gk}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "meta-llama/llama-4-scout-17b-16e-instruct",
+          max_tokens: 8,
+          messages: [{ role: "user", content: "say ok" }],
+        }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      out.groqChatStatus = res.status;
+      out.groqChatBody = (await res.text()).slice(0, 400);
+    } catch (e) {
+      out.groqChatError = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+    }
+    out.groqChatMs = Date.now() - t5;
+  }
+
   return NextResponse.json(out);
 }
