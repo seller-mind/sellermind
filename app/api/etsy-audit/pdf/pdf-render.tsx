@@ -9,32 +9,20 @@
  *   - Page 3: top 3 priorities + title before/after + CTA tail
  */
 
+// Must come first: registers pdfkit's standard font metrics before
+// @react-pdf/renderer builds its font store.
+import "./pdfkit-std-fonts";
+
 import {
   Document,
   Page,
   Text,
   View,
   StyleSheet,
-  Font,
   renderToBuffer,
 } from "@react-pdf/renderer";
 import React from "react";
 import type { AuditResult, DimensionScore } from "@/lib/etsy-types";
-import { FONT_REGULAR_URI } from "./font-regular";
-import { FONT_BOLD_URI } from "./font-bold";
-
-// pdfkit cannot read its bundled standard-font AFM metrics inside a Next.js
-// serverless build, so every render used to die with:
-//   Cannot load the standard font "Helvetica" from pdfkit's package directory
-// We therefore ship Noto Sans ourselves as base64 data URIs and register it
-// before any document is created. No filesystem or network dependency.
-Font.register({
-  family: "AppSans",
-  fonts: [
-    { src: FONT_REGULAR_URI },
-    { src: FONT_BOLD_URI, fontWeight: "bold" },
-  ],
-});
 
 // SellerMind design tokens (mirrored from app/globals.css)
 const palette = {
@@ -59,7 +47,7 @@ const styles = StyleSheet.create({
     color: palette.text,
     fontSize: 11,
     lineHeight: 1.5,
-    fontFamily: "AppSans",
+    fontFamily: "Helvetica",
   },
   header: {
     flexDirection: "row",
@@ -70,9 +58,9 @@ const styles = StyleSheet.create({
     borderBottomColor: palette.border,
     paddingBottom: 8,
   },
-  brand: { fontSize: 13, fontFamily: "AppSans", fontWeight: "bold", color: palette.primary },
+  brand: { fontSize: 13, fontFamily: "Helvetica-Bold", color: palette.primary },
   subtle: { color: palette.textMuted, fontSize: 9 },
-  title: { fontSize: 22, fontFamily: "AppSans", fontWeight: "bold", marginTop: 16 },
+  title: { fontSize: 22, fontFamily: "Helvetica-Bold", marginTop: 16 },
   scoreBox: {
     flexDirection: "row",
     alignItems: "center",
@@ -84,7 +72,7 @@ const styles = StyleSheet.create({
   },
   scoreNumber: {
     fontSize: 48,
-    fontFamily: "AppSans", fontWeight: "bold",
+    fontFamily: "Helvetica-Bold",
     color: palette.primary,
   },
   gradeBadge: {
@@ -93,7 +81,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 999,
     color: "#fff",
-    fontFamily: "AppSans", fontWeight: "bold",
+    fontFamily: "Helvetica-Bold",
     fontSize: 14,
   },
   brutalLine: {
@@ -104,7 +92,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 13,
-    fontFamily: "AppSans", fontWeight: "bold",
+    fontFamily: "Helvetica-Bold",
     marginTop: 18,
     marginBottom: 6,
     color: palette.text,
@@ -117,8 +105,8 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
   },
   dimRow: { flexDirection: "row", justifyContent: "space-between" },
-  dimName: { fontFamily: "AppSans", fontWeight: "bold", fontSize: 12 },
-  dimScore: { fontFamily: "AppSans", fontWeight: "bold", fontSize: 12, color: palette.primary },
+  dimName: { fontFamily: "Helvetica-Bold", fontSize: 12 },
+  dimScore: { fontFamily: "Helvetica-Bold", fontSize: 12, color: palette.primary },
   dimTake: { marginTop: 4, fontSize: 10, color: palette.textMuted },
   dimNext: { marginTop: 4, fontSize: 10 },
   priCard: {
@@ -129,7 +117,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: palette.border,
   },
-  priIssue: { fontFamily: "AppSans", fontWeight: "bold", fontSize: 11 },
+  priIssue: { fontFamily: "Helvetica-Bold", fontSize: 11 },
   priFix: { marginTop: 2, fontSize: 10, color: palette.textMuted },
   impactPill: {
     paddingHorizontal: 6,
@@ -137,10 +125,10 @@ const styles = StyleSheet.create({
     borderRadius: 3,
     fontSize: 9,
     color: "#fff",
-    fontFamily: "AppSans", fontWeight: "bold",
+    fontFamily: "Helvetica-Bold",
   },
   ba: { padding: 10, backgroundColor: palette.secondaryLight, marginVertical: 6 },
-  baLabel: { fontFamily: "AppSans", fontWeight: "bold", fontSize: 10, color: palette.secondary },
+  baLabel: { fontFamily: "Helvetica-Bold", fontSize: 10, color: palette.secondary },
   baText: { fontSize: 10, marginTop: 2 },
   footer: {
     position: "absolute",
