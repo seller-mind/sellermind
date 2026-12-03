@@ -83,5 +83,19 @@ export async function GET(req: Request) {
   }
   out.counterMs = Date.now() - t2;
 
+
+  // 4) Cloudflare pg-ratelimit reachability (candidate replacement backend)
+  const t3 = Date.now();
+  try {
+    const res = await fetch("https://pg-ratelimit.haimozhouqiu.workers.dev/health", {
+      signal: AbortSignal.timeout(6_000),
+    });
+    out.pgStatus = res.status;
+    out.pgBody = (await res.text()).slice(0, 200);
+  } catch (e) {
+    out.pgError = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+  }
+  out.pgMs = Date.now() - t3;
+
   return NextResponse.json(out);
 }
