@@ -51,6 +51,13 @@ export function middleware(request: NextRequest) {
     return NextResponse.next()
   }
 
+  // 5. Health probes — leak nothing (no keys, no counts) and must be callable
+  // from any network so the operator can verify them by hand. The daily
+  // Upstash keepalive cron lives here.
+  if (path.startsWith('/api/health')) {
+    return NextResponse.next()
+  }
+
   const cfCountry = request.headers.get('cf-ipcountry') || ''
   const vCountry = request.headers.get('x-vercel-ip-country') || ''
   const isCN = cfCountry === 'CN' || vCountry === 'CN'

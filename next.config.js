@@ -56,6 +56,17 @@ const securityHeaders = [
 
 const nextConfig = {
   reactStrictMode: true,
+  experimental: {
+    // pdfkit loads its standard AFM font metrics from its own package
+    // directory at runtime. Once webpack inlines pdfkit into the server
+    // bundle that directory is gone, and every PDF render throws:
+    //   Cannot load the standard font "Helvetica" from pdfkit's package
+    //   directory, which is not available once pdfkit is bundled into
+    //   another file.
+    // Keeping it external makes Node resolve it from node_modules at
+    // runtime, so the font files are still there.
+    serverComponentsExternalPackages: ['pdfkit'],
+  },
   typescript: {
     ignoreBuildErrors: true,
   },
