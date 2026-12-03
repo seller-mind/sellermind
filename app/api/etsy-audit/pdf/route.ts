@@ -128,21 +128,10 @@ export async function POST(req: Request) {
     pdfBuf = await renderAuditPdf(audit);
   } catch (err) {
     console.error("[etsy-audit/pdf] render error:", err instanceof Error ? err.message : err);
-    // TEMP: x-pdf-debug lets the operator see the real failure cause, since
-    // Vercel runtime logs are not reachable from this workspace.
-    const dbg =
-      req.headers.get("x-pdf-debug") === "1"
-        ? {
-            name: err instanceof Error ? err.name : "unknown",
-            message: err instanceof Error ? err.message : String(err),
-            stack: err instanceof Error ? (err.stack || "").slice(0, 900) : "",
-          }
-        : undefined;
     return NextResponse.json(
       {
         success: false,
         error: { code: "INTERNAL_ERROR", message: "PDF render failed. Try again." },
-        ...(dbg ? { debug: dbg } : {}),
       },
       { status: 500, headers: corsHeaders(req) }
     );

@@ -66,14 +66,6 @@ const nextConfig = {
     // Keeping it external makes Node resolve it from node_modules at
     // runtime, so the font files are still there.
     serverComponentsExternalPackages: ['pdfkit'],
-    // ...and pdfkit still reads its standard-font metrics from
-    // pdfkit/js/data/*.afm at runtime. Vercel's file tracing only follows
-    // require() edges, so those .afm files are left out of the serverless
-    // bundle and the font lookup fails with "Cannot load the standard font".
-    // Force them in for the route that renders PDFs.
-    outputFileTracingIncludes: {
-      '/api/etsy-audit/pdf': ['./node_modules/pdfkit/js/data/**/*'],
-    },
   },
   typescript: {
     ignoreBuildErrors: true,
