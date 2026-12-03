@@ -5,11 +5,11 @@
  * and renders a downloadable PDF using @react-pdf/renderer.
  *
  * Design choice: rather than re-deriving the audit (would double-charge
- * DeepSeek), we take the audit JSON the client already has. Mitigations:
+ * the AI), we take the audit JSON the client already has. Mitigations:
  *   - body schema strictly enforced (only the fields PDF needs)
  *   - filename derived from score+date only (no PII)
- *   - per-IP burst limit (same Upstash window) — no daily cap because
- *     this is just rendering, no AI cost
+ *   - its OWN per-IP window + 30/day ceiling — rendering consumes no AI
+ *     tokens, so it must never eat an audit slot out of the 65/day cap
  *   - body size cap 16KB (audit results are <4KB) — anti-bomb
  *
  * Runtime: nodejs (react-pdf ships ~800KB gzipped — Vercel Edge 1MB limit
@@ -18,7 +18,7 @@
 
 import { NextResponse } from "next/server";
 import {
-  checkEtsyRateLimit,
+  checkEtsyPdfLimit,
   extractClientIp,
   rateLimitBody,
 } from "@/lib/etsy-rate-limit";
@@ -63,12 +63,24 @@ export async function POST(req: Request) {
     );
   }
 
-  // Rate limit — share the same window with the audit endpoint to prevent
-  // attackers from using PDF as a free burst channel.
+  // Rate limit — own window + 30/day per IP. Rendering costs no AI tokens,
+  // so this deliberately does not consume an audit slot from the 65/day cap.
   const ip = extractClientIp(req);
-  const rl = await checkEtsyRateLimit(ip);
+  const rl = await checkEtsyPdfLimit(ip);
   if (!rl.allowed) {
-    return NextResponse.json(rateLimitBody(rl), {
+    const errBody =
+      rl.layer === "ip_daily"
+        ? {
+            success: false as const,
+            error: {
+              code: "DAILY_QUOTA_EXCEEDED" as const,
+              message:
+                "That's a lot of PDF downloads today. Try again tomorrow. — Haimo",
+              resetAt: rl.resetAt,
+            },
+          }
+        : rateLimitBody(rl);
+    return NextResponse.json(errBody, {
       status: 429,
       headers: { "Cache-Control": "no-store", ...corsHeaders(req) },
     });

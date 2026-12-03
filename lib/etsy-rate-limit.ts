@@ -30,6 +30,11 @@ export const ETSY_RL_PER_IP_DAILY_CAP = 5;
 export const ETSY_RL_GLOBAL_DAILY_CAP = 65;
 export const ETSY_URL_CACHE_TTL_SEC = 6 * 3600;
 
+// PDF rendering costs zero AI tokens, so it must never consume an audit slot
+// out of the 65/day global cap. It gets its own window + its own per-IP daily
+// ceiling, purely to stop a render-bomb draining Vercel function time.
+export const ETSY_PDF_PER_IP_DAILY_CAP = 30;
+
 // KV prefix isolates this tool's keys from any other product on the same
 // Upstash database (Validator / PG / future tools).
 const KEY_PREFIX = "sm_etsy:";
@@ -137,6 +142,16 @@ export function globalDailyKey(): string {
   return `${KEY_PREFIX}global:${dateKey()}`;
 }
 
+// PDF keys live in their own namespace: separate window so a normal
+// "audit → download report" flow (seconds apart) never trips the 30s gate.
+export function pdfWindowKey(ip: string): string {
+  return `${KEY_PREFIX}pdfrl:${hashIp(ip)}`;
+}
+
+export function pdfDailyKey(ip: string): string {
+  return `${KEY_PREFIX}pdfd:${hashIp(ip)}:${dateKey()}`;
+}
+
 export function urlCacheKey(canonicalUrl: string): string {
   const h = createHash("sha256").update(canonicalUrl).digest("hex").slice(0, 24);
   return `${KEY_PREFIX}cache:${h}`;
@@ -216,6 +231,58 @@ export async function checkEtsyRateLimit(ip: string): Promise<RateLimitDecision>
     return {
       allowed: false,
       layer: "global_daily",
+      resetAt: getNextMidnightISO(),
+    };
+  }
+
+  return { allowed: true };
+}
+
+/**
+ * Window + per-IP daily check for the zero-AI-cost PDF endpoint.
+ *
+ * Deliberately does NOT touch ipDailyKey / globalDailyKey: rendering a report
+ * must not consume one of the 65 daily audit slots. The separate window key
+ * also means a user can hit "Analyze" and then "Download PDF" immediately
+ * without tripping the 30s gate.
+ *
+ * FAIL-CLOSED on Upstash error, same posture as checkEtsyRateLimit.
+ */
+export async function checkEtsyPdfLimit(ip: string): Promise<RateLimitDecision> {
+  if (!upstashConfigured()) {
+    return { allowed: false, layer: "window", retryAfterSeconds: 60 };
+  }
+
+  const wKey = pdfWindowKey(ip);
+  const dKey = pdfDailyKey(ip);
+
+  const results = await upstashPipeline([
+    ["SET", wKey, "1", "NX", "EX", String(ETSY_RL_PER_IP_WINDOW_SEC)],
+    ["INCR", dKey],
+    ["EXPIRE", dKey, "86400", "NX"],
+  ]);
+
+  if (!results || results.length < 3) {
+    return { allowed: false, layer: "window", retryAfterSeconds: 60 };
+  }
+
+  const [windowSet, countRaw] = results;
+
+  if (windowSet === null) {
+    await upstashPipeline([["DECR", dKey]]);
+    return {
+      allowed: false,
+      layer: "window",
+      retryAfterSeconds: ETSY_RL_PER_IP_WINDOW_SEC,
+    };
+  }
+
+  const count = numberOr(countRaw, Infinity);
+  if (count > ETSY_PDF_PER_IP_DAILY_CAP) {
+    await upstashPipeline([["DECR", dKey]]);
+    return {
+      allowed: false,
+      layer: "ip_daily",
       resetAt: getNextMidnightISO(),
     };
   }
