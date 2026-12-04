@@ -1,0 +1,36 @@
+name: Probe production assets
+
+# 每 30 分钟探一次生产站点：首页 + 全部 _next/static 资源是否都返回 200。
+# 失败时 GitHub 会给仓库 owner 发邮件，不用任何密钥，不占本地资源。
+# 2026-12-04 建：起因是部署瞬间资源错配导致 /pricing 加载新 CSS 404 x12。
+
+on:
+  schedule:
+    # GitHub cron 走 UTC。*/30 表示每 30 分钟，高峰会延迟几分钟，探活无所谓。
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-production
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: Probe thesellermind.com
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run probe
+        run: python3 .github/scripts/probe.py
