@@ -39,12 +39,12 @@ const securityHeaders = [
     value: [
       "default-src 'self'",
       process.env.NODE_ENV === 'production'
-        ? "script-src 'self' 'unsafe-inline'"
-        : "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+        ? "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com"
+        : "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://static.cloudflareinsights.com",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://rsms.me",
       "img-src 'self' data: blob: https:",
       "font-src 'self' data: https://fonts.gstatic.com https://rsms.me",
-      "connect-src 'self' https://thesellermind.com https://*.thesellermind.com https://vitals.vercel-insights.com https://alerts.saaslaunch.dev",
+      "connect-src 'self' https://thesellermind.com https://*.thesellermind.com https://vitals.vercel-insights.com https://alerts.saaslaunch.dev https://cloudflareinsights.com",
       "frame-ancestors 'self'",
       "base-uri 'self'",
       "form-action 'self'",
