@@ -79,6 +79,58 @@ function checkRateLimit(ip: string): {
   };
 }
 
+/**
+ * S7 修复：原子自增。
+ *
+ * 原实现是「读 count → 写 count+1」，并发 N 个请求读到同一个值，各自写回
+ * 同一个 dbCount+1，计数只涨 1。GLOBAL_DAILY_CAP 是限制总 DeepSeek 花费的
+ * 最后一道线，在并发下被直接打穿 —— 与 #175 成本防护要求冲突。
+ *
+ * Supabase 的 PostgREST 不支持 `set count = count + 1` 这种表达式，也没有
+ * 现成的 rpc，所以这里用 compare-and-swap：只有 count 仍等于读到的值时
+ * 才写入 current+1，0 行就说明被并发抢先，重试。不需要改表结构。
+ */
+async function bumpGlobalCounter(
+  today: string
+): Promise<{ ok: boolean; count?: number }> {
+  const MAX_CAS_ATTEMPTS = 5
+
+  for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
+    const { data, error } = await supabaseAdmin
+      .from("sellermind_global_usage")
+      .select("count")
+      .eq("day", today)
+      .maybeSingle()
+
+    if (error) return { ok: false }
+
+    if (!data) {
+      // 当天第一次。并发下可能撞唯一约束（23505），撞了就重试走 update 分支。
+      const { error: insErr } = await supabaseAdmin
+        .from("sellermind_global_usage")
+        .insert({ day: today, count: 1 })
+      if (!insErr) return { ok: true, count: 1 }
+      if (insErr.code === "23505") continue
+      return { ok: false }
+    }
+
+    const current = Number(data.count) || 0
+    const { data: updated, error: upErr } = await supabaseAdmin
+      .from("sellermind_global_usage")
+      .update({ count: current + 1 })
+      .eq("day", today)
+      .eq("count", current)
+      .select("count")
+
+    if (upErr) return { ok: false }
+    if (updated && updated.length > 0) return { ok: true, count: current + 1 }
+    // 0 行 = 被其他实例抢先改了，重读重试
+  }
+
+  // CAS 连续失败说明热点争用，交给调用方降级到内存计数
+  return { ok: false }
+}
+
 async function checkGlobalDailyCap(): Promise<{
   allowed: boolean;
   remaining: number;
@@ -92,32 +144,12 @@ async function checkGlobalDailyCap(): Promise<{
   // Best-effort Supabase persistence. If the table doesn't exist yet
   // (migration not applied), we silently fall back to in-memory only.
   try {
-    const { data, error } = await supabaseAdmin
-      .from("sellermind_global_usage")
-      .select("count")
-      .eq("day", today)
-      .maybeSingle();
-
-    if (!error && data) {
-      const dbCount = (data.count as number) || 0;
-      // Increment in DB
-      await supabaseAdmin
-        .from("sellermind_global_usage")
-        .upsert(
-          { day: today, count: dbCount + 1 },
-          { onConflict: "day" }
-        );
-      if (dbCount + 1 > GLOBAL_DAILY_CAP) {
+    const bumped = await bumpGlobalCounter(today);
+    if (bumped.ok && typeof bumped.count === "number") {
+      if (bumped.count > GLOBAL_DAILY_CAP) {
         return { allowed: false, remaining: 0 };
       }
-      return { allowed: true, remaining: GLOBAL_DAILY_CAP - (dbCount + 1) };
-    }
-    if (!error && !data) {
-      // First call of the day — insert row
-      await supabaseAdmin
-        .from("sellermind_global_usage")
-        .upsert({ day: today, count: 1 }, { onConflict: "day" });
-      return { allowed: true, remaining: GLOBAL_DAILY_CAP - 1 };
+      return { allowed: true, remaining: GLOBAL_DAILY_CAP - bumped.count };
     }
   } catch {
     // Supabase unreachable or table missing — degrade to in-memory cap
@@ -156,10 +188,18 @@ export async function applyPreUsageChecks(
   }
 
   // 2. Per-IP rate limit (in-memory)
-  const ip =
-    req.headers.get("x-forwarded-for")?.split(",")[0].trim() ||
-    req.headers.get("x-real-ip") ||
-    "anonymous";
+  // S7 修复：原代码取 X-Forwarded-For 的**第一个**值。客户端完全可以自带
+  // `X-Forwarded-For: 1.2.3.4`，若平台是追加而非覆盖，首值就是攻击者自己写的，
+  // 每 IP 10 req/min 直接失效。现在优先用 x-real-ip（Vercel 边缘写入，客户端
+  // 不可覆盖），退而取 XFF 的**最后一个**值（最靠近我们的代理追加的那段）。
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  const xffLast = req
+    .headers.get("x-forwarded-for")
+    ?.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .pop();
+  const ip = realIp || xffLast || "anonymous";
   const rl = checkRateLimit(ip);
   if (!rl.allowed) {
     return NextResponse.json(

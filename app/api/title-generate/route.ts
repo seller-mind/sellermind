@@ -77,13 +77,25 @@ function serviceUnavailable() {
   );
 }
 
+// S9 修复：原先所有输入只 trim、不截断，单个 4MB 请求就能拼成一次巨额 prompt。
+// 配合 lib/security.ts 的日限额（并发下会被打穿）等于没有成本上限。
+// 这里按字段语义给硬上限，超长直接截断 —— 用户不会因为多打两行被 400 打断，
+// 但服务端的 token 消耗变成可预测的。
+const MAX_SHORT_FIELD = 120; // 产品类型 / 风格这类标签型字段
+const MAX_LONG_FIELD = 500; // 卖点 / 受众 / 场景 / 材质
+
+function clampField(v: unknown, max: number): string {
+  if (typeof v !== "string") return "";
+  return v.trim().slice(0, max);
+}
+
 function buildUserPrompt(body: TitleRequest): string {
-  const productType = (body.productType || "").trim();
-  const keyFeatures = (body.keyFeatures || "").trim();
-  const targetAudience = (body.targetAudience || "").trim();
-  const useCase = (body.useCase || "").trim();
-  const materials = (body.materials || "").trim();
-  const style = (body.style || "").trim();
+  const productType = clampField(body.productType, MAX_SHORT_FIELD);
+  const keyFeatures = clampField(body.keyFeatures, MAX_LONG_FIELD);
+  const targetAudience = clampField(body.targetAudience, MAX_LONG_FIELD);
+  const useCase = clampField(body.useCase, MAX_LONG_FIELD);
+  const materials = clampField(body.materials, MAX_LONG_FIELD);
+  const style = clampField(body.style, MAX_SHORT_FIELD);
 
   return `Generate 5 Etsy titles for the following product:
 

@@ -48,7 +48,9 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ success: false, error: { code: 'INVALID_INPUT', message: 'Invalid request body.' } }, { status: 400 });
   }
-  const email = (body.email as string) || req.nextUrl.searchParams.get('email') || '';
+  // S10 修复：不再接受 ?email= 查询参数（与 /api/usage、/api/listing 保持一致），
+  // 避免真实用户邮箱进入 CDN / 访问日志 / Referer。
+  const email = (body.email as string) || '';
 
   // Check usage limits
   const { allowed, isSubscribed } = await checkAndIncrementUsage(email);
@@ -74,11 +76,29 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { listingsText } = body as { listingsText?: string };
+    const { listingsText: listingsTextRaw } = body as { listingsText?: string };
 
-    if (!listingsText || listingsText.trim().length < 20) {
+    // S9 修复：listingsText 原先只校验下限 20 字符，没有上限。
+    // 一次请求送几 MB 文本 → 巨额 prompt → 巨额 DeepSeek 计费。
+    // 批量场景确实需要比单条长，给 8000 字符（约 5-10 条完整 listing），
+    // 超出直接 400 让用户拆批，而不是静默截断产生错误结果。
+    const MAX_LISTINGS_TEXT = 8_000;
+    if (typeof listingsTextRaw !== "string" || listingsTextRaw.trim().length < 20) {
       return NextResponse.json({ success: false, error: { code: "INVALID_INPUT", message: "Please provide listing content to optimize." } }, { status: 400 });
     }
+    if (listingsTextRaw.length > MAX_LISTINGS_TEXT) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: {
+            code: "INPUT_TOO_LONG",
+            message: `Listing content is too long (${listingsTextRaw.length} chars). Please split it into batches of ${MAX_LISTINGS_TEXT} characters or fewer.`,
+          },
+        },
+        { status: 400 }
+      );
+    }
+    const listingsText = listingsTextRaw;
 
     const openai = new OpenAI({ 
       apiKey,

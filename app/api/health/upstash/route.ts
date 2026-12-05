@@ -33,18 +33,29 @@ export async function GET() {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(5_000),
     });
-    const body = (await res.text()).slice(0, 100);
+    // S11 修复：原代码把 Upstash 响应体前 100 字符直接回给匿名调用者。
+    // 失败时 Upstash 的响应体可能带内部主机名/项目标识，属于信息泄露。
+    // 对外只回 ok 布尔 + 时间戳；上游细节只写日志。
+    if (!res.ok) {
+      const upstreamBody = (await res.text()).slice(0, 200);
+      console.error(
+        `[health/upstash] ping failed status=${res.status} body=${upstreamBody}`,
+      );
+    }
     return NextResponse.json(
-      { ok: res.ok, status: res.status, body, ts: new Date().toISOString() },
+      { ok: res.ok, ts: new Date().toISOString() },
       { status: res.ok ? 200 : 503 }
     );
   } catch (e) {
+    // 同上：DNS/连接类错误消息会带出 Redis 主机名
+    // （如 "getaddrinfo ENOTFOUND xxx.upstash.io"），不能回给调用方。
+    console.error(
+      `[health/upstash] ping threw: ${
+        e instanceof Error ? `${e.name}: ${e.message}` : String(e)
+      }`,
+    );
     return NextResponse.json(
-      {
-        ok: false,
-        error: e instanceof Error ? `${e.name}: ${e.message}` : String(e),
-        ts: new Date().toISOString(),
-      },
+      { ok: false, ts: new Date().toISOString() },
       { status: 503 }
     );
   }

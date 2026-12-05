@@ -181,12 +181,42 @@ async function upsertSellermindUser(
 async function updateSellermindUserByEmail(
   email: string,
   patch: Record<string, any>,
-): Promise<{ ok: boolean; degradedKeys?: string[]; error?: string }> {
-  const { error } = await supabaseAdmin
-    .from('sellermind_users')
-    .update(patch)
-    .eq('email', email)
-  if (!error) return { ok: true }
+  opts?: { onlyIfStatus?: string[] },
+): Promise<{ ok: boolean; degradedKeys?: string[]; error?: string; updated?: number; created?: boolean }> {
+  let q = supabaseAdmin.from('sellermind_users').update(patch).eq('email', email)
+  if (opts?.onlyIfStatus && opts.onlyIfStatus.length > 0) {
+    q = q.in('subscription_status', opts.onlyIfStatus)
+  }
+  const { data: updatedRows, error } = await q.select('email')
+
+  if (!error) {
+    const updated = updatedRows?.length ?? 0
+    // S2 修复：Supabase 的 .update() 命中 0 行时 error 仍然是 null。
+    // 原代码 `if (!error) return { ok: true }` 把"库里没有这个人"当成"更新成功"。
+    // 后果：从 /pricing 直接付款、从未用过免费工具的新用户 —— 钱收了、行没建、
+    // 人还是 FREE，日志里还写着 subscription active，没有任何地方会发现。
+    // 这里必须把 0 行当成"需要建行"，而不是成功。
+    if (updated === 0) {
+      // S4 修复：带 onlyIfStatus 的条件更新，0 行是**预期结果**（状态不匹配），
+      // 绝对不能 fallback 建行 —— 否则会把已取消/已过期用户重新写成 active。
+      if (opts?.onlyIfStatus && opts.onlyIfStatus.length > 0) {
+        console.log(
+          `[dodo-webhook] conditional update skipped for ${email} ` +
+            `(subscription_status not in [${opts.onlyIfStatus.join(', ')}])`,
+        )
+        return { ok: true, updated: 0 }
+      }
+      console.warn(
+        `[dodo-webhook] update matched 0 rows for ${email} — creating row from webhook payload`,
+      )
+      const created = await upsertSellermindUser({ email, ...patch })
+      if (!created.ok) {
+        return { ok: false, error: created.error || 'create-after-miss failed', updated: 0 }
+      }
+      return { ok: true, updated: 1, created: true, degradedKeys: created.degradedKeys }
+    }
+    return { ok: true, updated }
+  }
 
   const msg = `${error.message} ${error.details ?? ''}`.toLowerCase()
   const looksLikeColumnMissing =
@@ -388,14 +418,33 @@ export async function POST(request: NextRequest) {
         break
       }
 
-      case 'subscription.cancelled':
-      case 'subscription.cancellation_scheduled': {
+      case 'subscription.cancelled': {
+        // 立即取消：确实应当降级。
         result = await updateSellermindUserByEmail(normalizedEmail, {
           subscription_status: 'cancelled',
           current_period_end: currentPeriodEnd || now,
           updated_at: now,
         })
         console.log(`[dodo-webhook] subscription cancelled for ${maskEmail(normalizedEmail)}`)
+        break
+      }
+
+      case 'subscription.cancellation_scheduled': {
+        // S3 修复：cancellation_scheduled 的语义是"本周期结束后不再续费"，
+        // 用户已经付到 current_period_end。原代码把它和 cancelled 合并，
+        // 用户点"取消自动续费"的同一秒就失去 Pro，但钱付到了周期末 —— 可投诉、可退款。
+        //
+        // 这里保持 active，只刷新 current_period_end；到期后由 usage.ts 的
+        // isSubscriptionExpired 或 subscription.expired 事件负责降级。
+        result = await updateSellermindUserByEmail(normalizedEmail, {
+          subscription_status: 'active',
+          ...(currentPeriodEnd ? { current_period_end: currentPeriodEnd } : {}),
+          updated_at: now,
+        })
+        console.log(
+          `[dodo-webhook] cancellation scheduled for ${maskEmail(normalizedEmail)} — ` +
+            `stays active until ${currentPeriodEnd || 'period end'}`,
+        )
         break
       }
 
@@ -512,20 +561,43 @@ export async function POST(request: NextRequest) {
         )
         break
       }
-      case 'dispute.won':
+      case 'dispute.won': {
+        // S4 修复：注释一直声称"只在当前处于 disputed 状态时才恢复"，
+        // 但原代码没有任何 where 条件，`.update().eq('email')` 会直接把
+        // cancelled / expired / refunded 的行覆盖成 active —— 已退款用户
+        // 收到一条 dispute.won 就是永久免费 Pro。
+        // 现在用条件更新，只允许 disputed → active 这一个转换。
+        result = await updateSellermindUserByEmail(
+          normalizedEmail,
+          {
+            subscription_status: 'active',
+            payment_provider: 'dodo',
+            dodo_subscription_id: dodoSubscriptionId,
+            updated_at: now,
+          },
+          { onlyIfStatus: ['disputed'] },
+        )
+        console.log(
+          `[dodo-webhook] dispute.won for ${maskEmail(normalizedEmail)}, sub=${dodoSubscriptionId} — ` +
+            `restored to active only if it was disputed (updated=${result.updated ?? '?'})`,
+        )
+        break
+      }
+
       case 'dispute.cancelled': {
-        // Dispute resolved in our favor → try to restore active status only if
-        // the subscription is currently in the 'disputed' state we set above.
-        // We use updateSellermindUserByEmail (no upsert) so an already-cancelled
-        // account stays cancelled.
+        // S4 修复：dispute.cancelled 在 Dodo 语义里是"争议被撤销"，通常意味着
+        // 持卡人撤回申诉或商户直接退款和解 —— 钱很可能已经不在我们手上。
+        // 原代码把它当"胜诉"恢复 active，等于给已退款用户永久 Pro。
+        // 这里按失败关闭处理：降为 cancelled，需要人工核对是否应恢复。
         result = await updateSellermindUserByEmail(normalizedEmail, {
-          subscription_status: 'active',
+          subscription_status: 'cancelled',
           payment_provider: 'dodo',
           dodo_subscription_id: dodoSubscriptionId,
           updated_at: now,
         })
-        console.log(
-          `[dodo-webhook] dispute.won for ${maskEmail(normalizedEmail)}, sub=${dodoSubscriptionId} — status restored to active`,
+        console.warn(
+          `[dodo-webhook] dispute.cancelled for ${maskEmail(normalizedEmail)}, sub=${dodoSubscriptionId} — ` +
+            `status set to cancelled (fail-closed). Verify manually whether a refund was issued.`,
         )
         break
       }

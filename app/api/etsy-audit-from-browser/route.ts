@@ -37,8 +37,16 @@ import type {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const GROQ_TIMEOUT_MS = 6_000;
-const MODEL = "meta-llama/llama-4-scout-17b-16e-instruct";
+const GROQ_TIMEOUT_MS = 12_000;
+// S8 修复：Groq 已于 2026-07-17 对 free/developer 档下线
+// meta-llama/llama-4-scout-17b-16e-instruct（调用返回 404 model_not_found）。
+// 这个文件是书签工具的入口，原先没跟着 /api/etsy-audit 一起换模型，
+// 导致书签对**所有用户 100% 失败**。现在与 etsy-audit 保持同一模型。
+// 它是 reasoning 模型，reasoning tokens 按 output 计费，所以把 effort 钉在 low、
+// max_tokens 提到 2000（etsy-audit 同值），超时从 6s 放宽到 12s ——
+// 6s 对 reasoning 模型几乎必然超时，等于没修。
+const MODEL = "openai/gpt-oss-120b";
+const REASONING_EFFORT = "low" as const;
 
 // CORS: bookmarklet runs on etsy.com → must allow that origin.
 // Also allow thesellermind.com for self-test / fallback retry from the report page.
@@ -257,7 +265,8 @@ export async function POST(req: Request) {
       {
         model: MODEL,
         temperature: 0.3,
-        max_tokens: 1_100,
+        max_tokens: 2_000,
+        reasoning_effort: REASONING_EFFORT,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: ETSY_AUDIT_SYSTEM_PROMPT },

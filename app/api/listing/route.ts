@@ -120,7 +120,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: false, error: { code: "INVALID_INPUT", message: "Invalid request body." } }, { status: 400 });
   }
 
-  const email = (body.email as string) || req.nextUrl.searchParams.get("email") || "";
+  // S10 修复：不再接受 ?email= 查询参数。
+  // /api/usage 早已删掉这条路径（那里的注释写明"会重新引入 email-in-URL"），
+  // 这两个路由没跟上 —— 真实用户邮箱会进 CDN / 访问日志 / Referer。
+  const email = (body.email as string) || "";
 
   // Check usage limits
   const { allowed, remaining, isSubscribed } = await checkAndIncrementUsage(email);
@@ -150,14 +153,34 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { productName, sellingPoints, category, tone } = body as {
+    const {
+      productName: productNameRaw,
+      sellingPoints: sellingPointsRaw,
+      category: categoryRaw,
+      tone: toneRaw,
+    } = body as {
       productName?: string;
       sellingPoints?: string[];
       category?: string;
       tone?: string;
     };
 
-    if (!productName || !sellingPoints || !Array.isArray(sellingPoints)) {
+    // S9 修复：原代码直接拿 body 里的原始字符串拼 prompt，没有任何长度上限。
+    // 单请求送 4MB 文本就能换来一次巨额 DeepSeek 计费，而唯一的兜底
+    // （全局日限额）在并发下不是原子的。这里按字段语义给硬上限。
+    const productName =
+      typeof productNameRaw === "string" ? productNameRaw.trim().slice(0, 120) : "";
+    const sellingPoints: string[] | undefined = Array.isArray(sellingPointsRaw)
+      ? (sellingPointsRaw as unknown[])
+          .slice(0, 20)
+          .map((s) => (typeof s === "string" ? s.trim().slice(0, 300) : ""))
+          .filter((s) => s.length > 0)
+      : undefined;
+    const category =
+      typeof categoryRaw === "string" ? categoryRaw.trim().slice(0, 60) : "";
+    const tone = typeof toneRaw === "string" ? toneRaw.trim().slice(0, 60) : "";
+
+    if (!productName || !sellingPoints || sellingPoints.length === 0) {
       return NextResponse.json(
         { success: false, error: { code: "INVALID_INPUT", message: "Product name and 3 selling points are required." } },
         { status: 400 }

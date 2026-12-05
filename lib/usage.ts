@@ -2,6 +2,31 @@ import { supabaseAdmin } from './supabase'
 
 const FREE_LIMIT = 3
 
+// S1 修复（第一部分）：身份串校验。
+//
+// 这个系统的"用户身份"就是前端 localStorage 里的一个 email 字符串，服务端
+// 无法验证归属 —— 换一个 email 就是一个全新的"3 次免费"用户，填别人的付费
+// email 就直接拿到 unlimited。彻底修需要 magic-link 或签名 cookie，属产品
+// 级改动（涉及前端流程 + 邮件通道），不在本次范围。
+//
+// 但原代码有两处可以立刻堵死、且零风险：
+//   1. email 为空串时会被当成合法用户，落一行 email='' 的共享记录 ——
+//      所有人共用它的 3 次额度，一个人用完全站 403。
+//   2. email 长度无上限，可以把超长串写进 DB 主键。
+//
+// 剩下的"换 email 刷额度"由全局限额兜住（lib/security.ts 的
+// GLOBAL_DAILY_CAP，S7 已改成原子自增），单日总花费被硬性封顶。
+const MAX_EMAIL_LEN = 254 // RFC 5321 上限
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+
+export function normalizeEmail(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const e = raw.trim().toLowerCase()
+  if (e.length === 0 || e.length > MAX_EMAIL_LEN) return null
+  if (!EMAIL_RE.test(e)) return null
+  return e
+}
+
 interface UsageData {
   monthly_count: number
   monthly_reset_date: string
@@ -23,12 +48,33 @@ function isMonthExpired(resetDate: string): boolean {
   return new Date() >= new Date(resetDate)
 }
 
-export async function checkAndIncrementUsage(email: string): Promise<{
+/**
+ * 订阅是否已过期。
+ *
+ * S5 修复：闸门原先只看 subscription_status === 'active'，从不比较 current_period_end，
+ * 一旦漏掉一次 subscription.expired webhook（webhook 重试耗尽 / KV 写失败），
+ * 该用户就是永久 Pro，没有任何兜底。
+ *
+ * current_period_end 为空时不判过期：历史 Creem 行可能没写这个字段，
+ * 误判会把真实付费用户踢下线。这种情况走全局日限额兜底。
+ */
+function isSubscriptionExpired(currentPeriodEnd: string | null | undefined): boolean {
+  if (!currentPeriodEnd) return false
+  const end = new Date(currentPeriodEnd)
+  if (Number.isNaN(end.getTime())) return false
+  return end < new Date()
+}
+
+export async function checkAndIncrementUsage(rawEmail: string): Promise<{
   allowed: boolean
   remaining: number
   totalUsed: number
   isSubscribed: boolean
 }> {
+  // S1 修复：非法/空 email 直接拒绝，绝不建行。
+  // 原代码只判 `!email`，格式随便、长度无限；空串虽然被挡，但
+  // " " 这种只有空格的会通过 trim 前判断落进 DB。
+  const email = normalizeEmail(rawEmail)
   if (!email) {
     return { allowed: false, remaining: 0, totalUsed: 0, isSubscribed: false }
   }
@@ -37,23 +83,31 @@ export async function checkAndIncrementUsage(email: string): Promise<{
     const { data: user, error } = await supabaseAdmin
       .from('sellermind_users')
       .select('*')
-      .eq('email', email.toLowerCase())
+      .eq('email', email)
       .single()
 
-    if (error || !user) {
+    // S6 修复：只有"0 行"(PGRST116) 才算新用户。Supabase 超时 / 5xx / 同 email 多行
+    // 时 .single() 同样返回 error，原代码把这两种情况混为一谈，走 upsert 覆盖已有行
+    // → 付费用户被改成 free、total_lifetime_count 从 N 清成 1。
+    if (error && error.code !== 'PGRST116') {
+      throw new Error(`[usage] lookup failed: ${error.code || ''} ${error.message}`)
+    }
+
+    if (!user) {
       // New user - create record
       const newUsage = getDefaultUsage()
       newUsage.monthly_count = 1
       newUsage.total_lifetime_count = 1
 
+      // 不写 subscription_status：upsert 的 payload 只更新列出的字段，
+      // 一旦带上 'free' 就会把并发创建的付费行覆盖掉。
       await supabaseAdmin
         .from('sellermind_users')
         .upsert({
-          email: email.toLowerCase(),
+          email,
           monthly_count: newUsage.monthly_count,
           monthly_reset_date: newUsage.monthly_reset_date,
           total_lifetime_count: newUsage.total_lifetime_count,
-          subscription_status: 'free',
         }, { onConflict: 'email' })
 
       return {
@@ -65,7 +119,8 @@ export async function checkAndIncrementUsage(email: string): Promise<{
     }
 
     // Subscribed user = unlimited
-    if (user.subscription_status === 'active') {
+    // S5 修复：必须同时未过期，否则漏掉一次 subscription.expired 就是永久 Pro。
+    if (user.subscription_status === 'active' && !isSubscriptionExpired(user.current_period_end)) {
       return { allowed: true, remaining: -1, totalUsed: -1, isSubscribed: true }
     }
 
@@ -101,7 +156,7 @@ export async function checkAndIncrementUsage(email: string): Promise<{
         total_lifetime_count: newTotalCount,
         updated_at: new Date().toISOString(),
       })
-      .eq('email', email.toLowerCase())
+      .eq('email', email)
 
     return {
       allowed: true,
@@ -116,12 +171,14 @@ export async function checkAndIncrementUsage(email: string): Promise<{
   }
 }
 
-export async function getUsageInfo(email: string): Promise<{
+export async function getUsageInfo(rawEmail: string): Promise<{
   remaining: number
   totalUsed: number
   isSubscribed: boolean
   freeLimit: number
 }> {
+  // S1 修复：与 checkAndIncrementUsage 一致地做身份串校验/小写化。
+  const email = normalizeEmail(rawEmail)
   if (!email) {
     return { remaining: FREE_LIMIT, totalUsed: 0, isSubscribed: false, freeLimit: FREE_LIMIT }
   }
@@ -130,14 +187,17 @@ export async function getUsageInfo(email: string): Promise<{
     const { data: user, error } = await supabaseAdmin
       .from('sellermind_users')
       .select('*')
-      .eq('email', email.toLowerCase())
+      .eq('email', email)
       .single()
 
-    if (error || !user) {
+    if (error && error.code !== 'PGRST116') {
+      throw new Error(`[usage] getUsageInfo lookup failed: ${error.code || ''} ${error.message}`)
+    }
+    if (!user) {
       return { remaining: FREE_LIMIT, totalUsed: 0, isSubscribed: false, freeLimit: FREE_LIMIT }
     }
 
-    if (user.subscription_status === 'active') {
+    if (user.subscription_status === 'active' && !isSubscriptionExpired(user.current_period_end)) {
       return { remaining: -1, totalUsed: -1, isSubscribed: true, freeLimit: FREE_LIMIT }
     }
 
@@ -158,18 +218,19 @@ export async function getUsageInfo(email: string): Promise<{
   }
 }
 
-export async function getSubscriptionStatus(email: string): Promise<{
+export async function getSubscriptionStatus(rawEmail: string): Promise<{
   isSubscribed: boolean
   plan?: string
   currentPeriodEnd?: string
 }> {
+  const email = normalizeEmail(rawEmail)
   if (!email) return { isSubscribed: false }
 
   try {
     const { data: user } = await supabaseAdmin
       .from('sellermind_users')
       .select('subscription_status, subscription_plan, current_period_end')
-      .eq('email', email.toLowerCase())
+      .eq('email', email)
       .single()
 
     if (!user || user.subscription_status !== 'active') {
@@ -267,10 +328,12 @@ export async function getCustomerLinkByEmail(email: string): Promise<{
     paymentProvider: 'unknown' as const,
   }
   if (!email) return empty
+  const normalized = normalizeEmail(email)
+  if (!normalized) return empty
   const { data: user } = await supabaseAdmin
     .from('sellermind_users')
     .select('*')
-    .eq('email', email.toLowerCase())
+    .eq('email', normalized)
     .maybeSingle()
   if (!user) return empty
 
