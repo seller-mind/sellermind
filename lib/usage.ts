@@ -178,9 +178,13 @@ export async function getUsageInfo(rawEmail: string): Promise<{
   freeLimit: number
 }> {
   // S1 修复：与 checkAndIncrementUsage 一致地做身份串校验/小写化。
+  //
+  // 2026-12-05 线上复测补漏：非法身份串这里原先返回 remaining: FREE_LIMIT（3），
+  // 而 checkAndIncrementUsage 对同样的串返回 allowed:false / remaining:0 ——
+  // 前端会显示"还剩 3 次"，用户点三次全部 403。两处必须一致，按不可用处理。
   const email = normalizeEmail(rawEmail)
   if (!email) {
-    return { remaining: FREE_LIMIT, totalUsed: 0, isSubscribed: false, freeLimit: FREE_LIMIT }
+    return { remaining: 0, totalUsed: 0, isSubscribed: false, freeLimit: FREE_LIMIT }
   }
 
   try {

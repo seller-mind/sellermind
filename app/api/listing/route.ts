@@ -125,6 +125,42 @@ export async function POST(req: NextRequest) {
   // 这两个路由没跟上 —— 真实用户邮箱会进 CDN / 访问日志 / Referer。
   const email = (body.email as string) || "";
 
+  // S9 修复：原代码直接拿 body 里的原始字符串拼 prompt，没有任何长度上限。
+  // 单请求送 4MB 文本就能换来一次巨额 DeepSeek 计费，而唯一的兜底
+  // （全局日限额）在并发下不是原子的。这里按字段语义给硬上限。
+  //
+  // 2026-12-05 二次调整：校验必须放在扣额度**之前**。原顺序是先
+  // checkAndIncrementUsage 再校验，缺字段/超长请求会白扣一次免费额度。
+  const {
+    productName: productNameRaw,
+    sellingPoints: sellingPointsRaw,
+    category: categoryRaw,
+    tone: toneRaw,
+  } = body as {
+    productName?: string;
+    sellingPoints?: string[];
+    category?: string;
+    tone?: string;
+  };
+  const productName =
+    typeof productNameRaw === "string" ? productNameRaw.trim().slice(0, 120) : "";
+  const sellingPoints: string[] | undefined = Array.isArray(sellingPointsRaw)
+    ? (sellingPointsRaw as unknown[])
+        .slice(0, 20)
+        .map((sp) => (typeof sp === "string" ? sp.trim().slice(0, 300) : ""))
+        .filter((sp) => sp.length > 0)
+    : undefined;
+  const category =
+    typeof categoryRaw === "string" ? categoryRaw.trim().slice(0, 60) : "";
+  const tone = typeof toneRaw === "string" ? toneRaw.trim().slice(0, 60) : "";
+
+  if (!productName || !sellingPoints || sellingPoints.length === 0) {
+    return NextResponse.json(
+      { success: false, error: { code: "INVALID_INPUT", message: "Product name and 3 selling points are required." } },
+      { status: 400 }
+    );
+  }
+
   // Check usage limits
   const { allowed, remaining, isSubscribed } = await checkAndIncrementUsage(email);
   if (!allowed) {
@@ -153,39 +189,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const {
-      productName: productNameRaw,
-      sellingPoints: sellingPointsRaw,
-      category: categoryRaw,
-      tone: toneRaw,
-    } = body as {
-      productName?: string;
-      sellingPoints?: string[];
-      category?: string;
-      tone?: string;
-    };
-
-    // S9 修复：原代码直接拿 body 里的原始字符串拼 prompt，没有任何长度上限。
-    // 单请求送 4MB 文本就能换来一次巨额 DeepSeek 计费，而唯一的兜底
-    // （全局日限额）在并发下不是原子的。这里按字段语义给硬上限。
-    const productName =
-      typeof productNameRaw === "string" ? productNameRaw.trim().slice(0, 120) : "";
-    const sellingPoints: string[] | undefined = Array.isArray(sellingPointsRaw)
-      ? (sellingPointsRaw as unknown[])
-          .slice(0, 20)
-          .map((s) => (typeof s === "string" ? s.trim().slice(0, 300) : ""))
-          .filter((s) => s.length > 0)
-      : undefined;
-    const category =
-      typeof categoryRaw === "string" ? categoryRaw.trim().slice(0, 60) : "";
-    const tone = typeof toneRaw === "string" ? toneRaw.trim().slice(0, 60) : "";
-
-    if (!productName || !sellingPoints || sellingPoints.length === 0) {
-      return NextResponse.json(
-        { success: false, error: { code: "INVALID_INPUT", message: "Product name and 3 selling points are required." } },
-        { status: 400 }
-      );
-    }
+    // 输入解构、长度钳制与必填校验已在扣额度之前完成（见上方 S9 修复）。
 
     const openai = new OpenAI({
       apiKey,

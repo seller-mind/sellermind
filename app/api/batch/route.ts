@@ -52,6 +52,31 @@ export async function POST(req: NextRequest) {
   // 避免真实用户邮箱进入 CDN / 访问日志 / Referer。
   const email = (body.email as string) || '';
 
+  // S9 修复（2026-12-05 二次调整）：输入校验必须放在扣额度**之前**。
+  // 原顺序是先 checkAndIncrementUsage 再校验输入，用户传一段超长文本 →
+  // 免费额度被扣掉一次 → 返回 400，额度白扣且无退还路径。
+  const { listingsText: listingsTextRaw } = body as { listingsText?: string };
+  const MAX_LISTINGS_TEXT = 8_000;
+  if (typeof listingsTextRaw !== "string" || listingsTextRaw.trim().length < 20) {
+    return NextResponse.json(
+      { success: false, error: { code: "INVALID_INPUT", message: "Please provide listing content to optimize." } },
+      { status: 400 }
+    );
+  }
+  if (listingsTextRaw.length > MAX_LISTINGS_TEXT) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: {
+          code: "INPUT_TOO_LONG",
+          message: `Listing content is too long (${listingsTextRaw.length} chars). Please split it into batches of ${MAX_LISTINGS_TEXT} characters or fewer.`,
+        },
+      },
+      { status: 400 }
+    );
+  }
+  const listingsText = listingsTextRaw;
+
   // Check usage limits
   const { allowed, isSubscribed } = await checkAndIncrementUsage(email);
   if (!allowed) {
@@ -76,29 +101,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { listingsText: listingsTextRaw } = body as { listingsText?: string };
-
-    // S9 修复：listingsText 原先只校验下限 20 字符，没有上限。
-    // 一次请求送几 MB 文本 → 巨额 prompt → 巨额 DeepSeek 计费。
-    // 批量场景确实需要比单条长，给 8000 字符（约 5-10 条完整 listing），
-    // 超出直接 400 让用户拆批，而不是静默截断产生错误结果。
-    const MAX_LISTINGS_TEXT = 8_000;
-    if (typeof listingsTextRaw !== "string" || listingsTextRaw.trim().length < 20) {
-      return NextResponse.json({ success: false, error: { code: "INVALID_INPUT", message: "Please provide listing content to optimize." } }, { status: 400 });
-    }
-    if (listingsTextRaw.length > MAX_LISTINGS_TEXT) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: "INPUT_TOO_LONG",
-            message: `Listing content is too long (${listingsTextRaw.length} chars). Please split it into batches of ${MAX_LISTINGS_TEXT} characters or fewer.`,
-          },
-        },
-        { status: 400 }
-      );
-    }
-    const listingsText = listingsTextRaw;
+    // 输入校验已在扣额度之前完成（见上方 S9 修复），这里直接用 listingsText。
 
     const openai = new OpenAI({ 
       apiKey,
